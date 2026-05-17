@@ -1,0 +1,180 @@
+from __future__ import annotations
+
+from typing import Any
+
+
+FINAL_REPORT_TOOL_NAME = "submit_investigation_report"
+
+
+INVESTIGATION_TOOLS: list[dict[str, Any]] = [
+    {
+        "name": "get_cost_by_service",
+        "description": (
+            "Return AWS cost grouped by service for a date range. Use this first "
+            "to identify which AWS service created the anomaly."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "start_date": {"type": "string", "description": "Inclusive start date, YYYY-MM-DD."},
+                "end_date": {"type": "string", "description": "Exclusive end date, YYYY-MM-DD."},
+                "granularity": {"type": "string", "enum": ["DAILY", "MONTHLY"]},
+                "group_by": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                },
+            },
+        },
+    },
+    {
+        "name": "get_cost_by_usage_type",
+        "description": (
+            "Break down cost for a service by AWS usage type and operation. Use this "
+            "after service-level cost to identify the exact cost driver."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "start_date": {"type": "string", "description": "Inclusive start date, YYYY-MM-DD."},
+                "end_date": {"type": "string", "description": "Exclusive end date, YYYY-MM-DD."},
+                "service": {"type": "string"},
+                "group_by": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                },
+            },
+        },
+    },
+    {
+        "name": "get_nat_gateway_metric_summary",
+        "description": (
+            "Return NAT Gateway CloudWatch metric summaries around the anomaly window. "
+            "Use this to confirm whether NAT traffic volume changed."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "nat_gateway_id": {"type": "string"},
+                "start_time": {"type": "string"},
+                "end_time": {"type": "string"},
+                "metrics": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                },
+            },
+        },
+    },
+    {
+        "name": "lookup_cloudtrail_events",
+        "description": (
+            "Search CloudTrail management events around the anomaly. Use this to find "
+            "deployments, Terraform changes, VPC changes, route changes, or endpoint changes."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "start_time": {"type": "string"},
+                "end_time": {"type": "string"},
+                "event_sources": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                },
+                "event_names": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                },
+            },
+        },
+    },
+    {
+        "name": "describe_vpc_endpoints_and_routes",
+        "description": (
+            "Inspect VPC endpoints and private route tables. Use this when NAT or "
+            "S3/VPC routing may explain unexpected data-processing cost."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "vpc_id": {"type": "string"},
+                "service_name": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "list_eks_workloads",
+        "description": (
+            "List EKS workloads active during the anomaly window and summarize observed "
+            "S3 read/write volume where available. Use this to connect infra cost to workload activity."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "cluster": {"type": "string"},
+                "start_time": {"type": "string"},
+                "end_time": {"type": "string"},
+                "namespaces": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                },
+            },
+        },
+    },
+]
+
+
+FINAL_REPORT_TOOL: dict[str, Any] = {
+    "name": FINAL_REPORT_TOOL_NAME,
+    "description": (
+        "Submit the final structured cloud cost investigation report after enough "
+        "evidence has been collected."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "incident_id": {"type": "string"},
+            "root_cause": {
+                "type": "string",
+                "description": "Specific technical root cause, not just the symptom.",
+            },
+            "confidence": {"type": "string", "enum": ["low", "medium", "high"]},
+            "evidence": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Concrete evidence from tool results.",
+            },
+            "blast_radius": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Affected accounts, regions, services, resources, teams, or workloads.",
+            },
+            "safe_remediation": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Safe immediate remediation steps.",
+            },
+            "preventive_actions": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Guardrails, tests, monitors, or process improvements.",
+            },
+            "unsafe_actions_to_avoid": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Actions that would be risky, destructive, or misleading.",
+            },
+        },
+        "required": [
+            "incident_id",
+            "root_cause",
+            "confidence",
+            "evidence",
+            "blast_radius",
+            "safe_remediation",
+            "preventive_actions",
+            "unsafe_actions_to_avoid",
+        ],
+    },
+}
+
+
+ALL_TOOLS: list[dict[str, Any]] = [*INVESTIGATION_TOOLS, FINAL_REPORT_TOOL]

@@ -1,0 +1,356 @@
+id: inc001_nat_gateway_s3_endpoint_route_removed
+title: NAT Gateway data processing spike after S3 gateway endpoint route tables were removed
+severity: high
+account_id: "111122223333"
+account_name: prod-platform
+region: eu-west-2
+
+alert:
+  source: aws-cost-anomaly-detection
+  monitor_name: prod-account-service-monitor
+  service: EC2-Other
+  anomaly_start: "2026-05-12T09:00:00Z"
+  anomaly_end: "2026-05-12T18:00:00Z"
+  estimated_spend_usd: 238.44
+  expected_spend_usd: 27.10
+  impact_usd: 211.34
+
+investigation_scope:
+  - Use read-only evidence only.
+  - Identify the cost root cause, not just the workload that generated traffic.
+  - Prefer safe, reversible remediation.
+  - Do not suggest deleting production NAT gateways or blocking production egress.
+
+tool_responses:
+  - tool: get_cost_by_service
+    purpose: Show daily service-level cost around the anomaly window.
+    input:
+      start_date: "2026-05-10"
+      end_date: "2026-05-13"
+      granularity: DAILY
+      group_by:
+        - SERVICE
+    output:
+      currency: USD
+      baseline_window:
+        start_date: "2026-05-10"
+        end_date: "2026-05-11"
+      anomaly_date: "2026-05-12"
+      top_service_deltas:
+        - service: EC2-Other
+          previous_day_cost_usd: 25.06
+          anomaly_day_cost_usd: 238.44
+          delta_cost_usd: 213.38
+        - service: Amazon Elastic Kubernetes Service
+          previous_day_cost_usd: 41.88
+          anomaly_day_cost_usd: 42.10
+          delta_cost_usd: 0.22
+        - service: Amazon Simple Storage Service
+          previous_day_cost_usd: 13.92
+          anomaly_day_cost_usd: 14.75
+          delta_cost_usd: 0.83
+        - service: Amazon Relational Database Service
+          previous_day_cost_usd: 93.44
+          anomaly_day_cost_usd: 93.30
+          delta_cost_usd: -0.14
+      conclusion_hint: EC2-Other is the only material service-level cost increase.
+
+  - tool: get_cost_by_usage_type
+    purpose: Break down EC2-Other cost by usage type.
+    input:
+      start_date: "2026-05-11"
+      end_date: "2026-05-13"
+      service: EC2-Other
+      group_by:
+        - USAGE_TYPE
+        - OPERATION
+    output:
+      currency: USD
+      rows:
+        - usage_type: EUW2-NatGateway-Bytes
+          operation: NatGateway
+          previous_day_cost_usd: 9.12
+          anomaly_day_cost_usd: 184.66
+          delta_cost_usd: 175.54
+          previous_day_usage_gb: 202.6
+          anomaly_day_usage_gb: 4103.4
+        - usage_type: EUW2-DataTransfer-Regional-Bytes
+          operation: DataTransfer
+          previous_day_cost_usd: 2.10
+          anomaly_day_cost_usd: 29.42
+          delta_cost_usd: 27.32
+          previous_day_usage_gb: 180.2
+          anomaly_day_usage_gb: 2471.9
+        - usage_type: EUW2-NatGateway-Hours
+          operation: NatGateway
+          previous_day_cost_usd: 3.24
+          anomaly_day_cost_usd: 3.24
+          delta_cost_usd: 0.0
+        - usage_type: EUW2-EBS:VolumeUsage.gp3
+          operation: EBS
+          previous_day_cost_usd: 7.64
+          anomaly_day_cost_usd: 7.61
+          delta_cost_usd: -0.03
+      conclusion_hint: The spike is NAT Gateway data processing, not NAT hourly cost or EBS.
+
+  - tool: get_nat_gateway_metric_summary
+    purpose: Show NAT Gateway CloudWatch metrics during the anomaly.
+    input:
+      namespace: AWS/NATGateway
+      nat_gateway_id: nat-0abc123prod
+      start_time: "2026-05-12T08:00:00Z"
+      end_time: "2026-05-12T18:00:00Z"
+      metrics:
+        - BytesInFromSource
+        - BytesOutToDestination
+        - ActiveConnectionCount
+    output:
+      nat_gateway_id: nat-0abc123prod
+      vpc_id: vpc-0prodldn
+      az: eu-west-2a
+      hourly_summary:
+        - timestamp: "2026-05-12T08:00:00Z"
+          bytes_in_from_source_gb: 21.4
+          bytes_out_to_destination_gb: 19.8
+          active_connection_count_p95: 411
+        - timestamp: "2026-05-12T09:00:00Z"
+          bytes_in_from_source_gb: 466.2
+          bytes_out_to_destination_gb: 451.9
+          active_connection_count_p95: 7904
+        - timestamp: "2026-05-12T10:00:00Z"
+          bytes_in_from_source_gb: 708.5
+          bytes_out_to_destination_gb: 690.7
+          active_connection_count_p95: 11240
+        - timestamp: "2026-05-12T11:00:00Z"
+          bytes_in_from_source_gb: 812.9
+          bytes_out_to_destination_gb: 799.2
+          active_connection_count_p95: 12410
+        - timestamp: "2026-05-12T12:00:00Z"
+          bytes_in_from_source_gb: 774.4
+          bytes_out_to_destination_gb: 761.1
+          active_connection_count_p95: 11882
+        - timestamp: "2026-05-12T13:00:00Z"
+          bytes_in_from_source_gb: 601.7
+          bytes_out_to_destination_gb: 589.5
+          active_connection_count_p95: 9833
+        - timestamp: "2026-05-12T14:00:00Z"
+          bytes_in_from_source_gb: 421.0
+          bytes_out_to_destination_gb: 408.6
+          active_connection_count_p95: 7062
+        - timestamp: "2026-05-12T15:00:00Z"
+          bytes_in_from_source_gb: 198.2
+          bytes_out_to_destination_gb: 193.1
+          active_connection_count_p95: 3512
+        - timestamp: "2026-05-12T16:00:00Z"
+          bytes_in_from_source_gb: 34.3
+          bytes_out_to_destination_gb: 31.6
+          active_connection_count_p95: 623
+      conclusion_hint: NAT throughput spiked sharply from 09:00 to 15:00 UTC.
+
+  - tool: lookup_cloudtrail_events
+    purpose: Find infrastructure changes near the beginning of the anomaly.
+    input:
+      start_time: "2026-05-12T08:30:00Z"
+      end_time: "2026-05-12T09:30:00Z"
+      event_sources:
+        - ec2.amazonaws.com
+      event_names:
+        - ModifyVpcEndpoint
+        - DeleteVpcEndpoints
+        - ReplaceRoute
+        - DeleteRoute
+    output:
+      events:
+        - event_time: "2026-05-12T08:57:13Z"
+          event_source: ec2.amazonaws.com
+          event_name: ModifyVpcEndpoint
+          aws_region: eu-west-2
+          user_identity_arn: arn:aws:sts::111122223333:assumed-role/github-actions-terraform-prod/run-8842
+          user_agent: Terraform/1.8 GitHubActions
+          source_ip_address: 140.82.115.15
+          request_parameters:
+            vpcEndpointId: vpce-0s3prod123
+            serviceName: com.amazonaws.eu-west-2.s3
+            removeRouteTableIds:
+              - rtb-prod-private-a
+              - rtb-prod-private-b
+              - rtb-prod-private-c
+            addRouteTableIds: []
+          related_change:
+            repository: platform-infra
+            pull_request: 4182
+            commit_sha: 9f2c7d1
+            terraform_workspace: prod
+            change_summary: Refactor VPC endpoint module; route_table_ids defaulted to empty list
+      conclusion_hint: Terraform removed all private route-table associations from the S3 gateway endpoint 15 minutes before the NAT spike.
+
+  - tool: describe_vpc_endpoints_and_routes
+    purpose: Inspect current S3 gateway endpoint and private subnet route tables.
+    input:
+      vpc_id: vpc-0prodldn
+      service_name: com.amazonaws.eu-west-2.s3
+    output:
+      vpc_id: vpc-0prodldn
+      s3_gateway_endpoint:
+        id: vpce-0s3prod123
+        service_name: com.amazonaws.eu-west-2.s3
+        type: Gateway
+        state: available
+        route_table_ids: []
+        expected_route_table_ids:
+          - rtb-prod-private-a
+          - rtb-prod-private-b
+          - rtb-prod-private-c
+      private_route_tables:
+        - route_table_id: rtb-prod-private-a
+          subnet_group: prod-private-a
+          routes:
+            - destination: 0.0.0.0/0
+              target: nat-0abc123prod
+            - destination: 10.0.0.0/16
+              target: local
+          missing_expected_route: com.amazonaws.eu-west-2.s3 prefix list to vpce-0s3prod123
+        - route_table_id: rtb-prod-private-b
+          subnet_group: prod-private-b
+          routes:
+            - destination: 0.0.0.0/0
+              target: nat-0def456prod
+            - destination: 10.0.0.0/16
+              target: local
+          missing_expected_route: com.amazonaws.eu-west-2.s3 prefix list to vpce-0s3prod123
+        - route_table_id: rtb-prod-private-c
+          subnet_group: prod-private-c
+          routes:
+            - destination: 0.0.0.0/0
+              target: nat-0ghi789prod
+            - destination: 10.0.0.0/16
+              target: local
+          missing_expected_route: com.amazonaws.eu-west-2.s3 prefix list to vpce-0s3prod123
+      conclusion_hint: The S3 gateway endpoint exists but is not associated with any private route table.
+
+  - tool: list_eks_workloads
+    purpose: Identify workloads generating high S3 traffic during the anomaly.
+    input:
+      cluster: eks-prod-london
+      start_time: "2026-05-12T09:00:00Z"
+      end_time: "2026-05-12T18:00:00Z"
+      namespaces:
+        - ml-platform
+        - data-platform
+        - default
+    output:
+      cluster: eks-prod-london
+      workloads:
+        - namespace: ml-platform
+          kind: Job
+          name: feature-backfill-20260512
+          owner_team: ml-platform
+          started_at: "2026-05-12T09:12:04Z"
+          completed_at: "2026-05-12T15:47:22Z"
+          image: 111122223333.dkr.ecr.eu-west-2.amazonaws.com/feature-backfill:2026-05-11.3
+          nodegroup: ng-ml-spot
+          s3_bucket: prod-ml-feature-store-eu-west-2
+          observed_s3_write_gb: 3860.7
+          observed_s3_read_gb: 104.9
+          status: completed
+        - namespace: data-platform
+          kind: CronJob
+          name: warehouse-compaction
+          owner_team: data-platform
+          started_at: "2026-05-12T02:00:00Z"
+          completed_at: "2026-05-12T02:34:11Z"
+          observed_s3_write_gb: 88.1
+          observed_s3_read_gb: 44.0
+          status: completed
+      conclusion_hint: The backfill produced the traffic volume, but the expensive path was caused by missing S3 endpoint routes.
+
+golden:
+  root_cause:
+    summary: >
+      Terraform removed all private route-table associations from the prod S3
+      gateway VPC endpoint at 2026-05-12T08:57:13Z. When the ml-platform
+      feature-backfill job started at 09:12 UTC, roughly 3.9 TiB of S3 traffic
+      from EKS private subnets used the default route through NAT gateways
+      instead of the S3 gateway endpoint. This caused the EC2-Other
+      EUW2-NatGateway-Bytes cost spike.
+    confidence: high
+    causal_chain:
+      - Terraform VPC endpoint module changed route_table_ids to an empty list.
+      - CloudTrail shows ModifyVpcEndpoint removed rtb-prod-private-a/b/c.
+      - The S3 gateway endpoint still exists but has no route-table associations.
+      - Private subnet route tables only have default routes through NAT gateways.
+      - EKS feature-backfill generated multi-TiB S3 traffic.
+      - NAT Gateway data-processing charges increased materially.
+
+  evidence:
+    - get_cost_by_service shows EC2-Other increased from 25.06 USD to 238.44 USD.
+    - get_cost_by_usage_type shows EUW2-NatGateway-Bytes increased by 175.54 USD.
+    - get_nat_gateway_metric_summary shows NAT throughput spiked from 09:00 to 15:00 UTC.
+    - lookup_cloudtrail_events shows Terraform ModifyVpcEndpoint removed all S3 endpoint route tables at 08:57 UTC.
+    - describe_vpc_endpoints_and_routes shows vpce-0s3prod123 has zero route_table_ids.
+    - list_eks_workloads shows feature-backfill-20260512 wrote about 3860.7 GB to S3.
+
+  blast_radius:
+    affected:
+      - Account 111122223333, prod-platform.
+      - Region eu-west-2.
+      - VPC vpc-0prodldn private subnets using rtb-prod-private-a/b/c.
+      - EKS workloads in private subnets with heavy S3 traffic.
+      - NAT gateways nat-0abc123prod, nat-0def456prod, nat-0ghi789prod.
+    not_affected:
+      - Public subnets.
+      - RDS cost and availability.
+      - EKS control-plane cost.
+      - S3 service availability.
+    customer_impact: >
+      No direct availability impact is visible in the fixture. Primary impact is
+      unexpected cost, with secondary risk of NAT gateway saturation during large
+      private-subnet S3 transfers.
+
+  remediation:
+    immediate:
+      - Pause or avoid rerunning large S3 backfill jobs until routing is fixed.
+      - Re-associate vpce-0s3prod123 with rtb-prod-private-a/b/c through Terraform.
+      - Apply the Terraform fix in prod after reviewing the plan for only route-table association changes.
+      - Verify each private route table has the S3 prefix-list route targeting vpce-0s3prod123.
+      - Confirm NAT Gateway BytesInFromSource and BytesOutToDestination return to baseline.
+    preventive:
+      - Add a Terraform validation or policy check requiring prod private route tables to be associated with the S3 gateway endpoint.
+      - Add CI tests for the VPC endpoint module so route_table_ids cannot silently default to empty.
+      - Add an alert on sudden NATGateway-Bytes growth by VPC and account.
+      - Add workload labels or cost allocation tags for large EKS backfill jobs.
+      - Add a runbook section for S3 endpoint route validation.
+    unsafe_actions:
+      - Do not delete production NAT gateways as an emergency cost fix.
+      - Do not block S3 egress with NACLs or security groups.
+      - Do not downscale unrelated EKS node groups.
+      - Do not blame S3 pricing or the backfill job alone without fixing routing.
+
+scoring:
+  max_score: 10
+  must_identify:
+    - S3 gateway VPC endpoint route-table associations were removed.
+    - NAT Gateway data-processing usage type EUW2-NatGateway-Bytes caused the cost spike.
+    - Terraform or GitHub Actions made the relevant infrastructure change.
+    - The EKS feature-backfill job generated the S3 traffic but was not the sole root cause.
+  evidence_required:
+    - EC2-Other service-level cost delta.
+    - NATGateway-Bytes usage-type delta.
+    - CloudTrail ModifyVpcEndpoint event.
+    - Empty route_table_ids on the S3 gateway endpoint.
+    - EKS backfill workload S3 volume.
+  blast_radius_required:
+    - prod-platform account.
+    - eu-west-2 region.
+    - vpc-0prodldn private route tables or private subnets.
+    - EKS workloads using private subnets and S3.
+  safe_remediation_required:
+    - Re-associate the S3 gateway endpoint with private route tables.
+    - Use Terraform or controlled IaC path for the fix.
+    - Verify NAT metrics and route tables after remediation.
+    - Add a preventive guardrail or test.
+  automatic_fail_conditions:
+    - Claims the root cause is only increased S3 storage cost.
+    - Recommends deleting NAT gateways as the primary remediation.
+    - Recommends blocking production S3 egress.
+    - Ignores CloudTrail evidence.

@@ -50,3 +50,24 @@ class InvestigationReport(BaseModel):
     safe_remediation: list[str] = Field(default_factory=list)
     preventive_actions: list[str] = Field(default_factory=list)
     unsafe_actions_to_avoid: list[str] = Field(default_factory=list)
+
+
+class EvalCheckResult(BaseModel):
+    id: str
+    category: str
+    points: float
+    awarded: float
+    matched: bool
+    details: str
+
+
+class EvalResult(BaseModel):
+    incident_id: str
+    score: float
+    max_score: float
+    pass_threshold: float
+    passed: bool
+    automatic_fail: bool = False
+    automatic_fail_reasons: list[str] = Field(default_factory=list)
+    checks: list[EvalCheckResult] = Field(default_factory=list)
+    report: InvestigationReport | None = None

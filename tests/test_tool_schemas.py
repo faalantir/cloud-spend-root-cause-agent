@@ -33,3 +33,12 @@ def test_tool_schemas_include_athena_glue_and_quicksight_tools() -> None:
     assert "get_athena_query_execution_details" in tool_names
     assert "get_glue_table_partition_summary" in tool_names
     assert "get_quicksight_dataset_history" in tool_names
+
+
+def test_tool_schemas_include_rds_backup_and_snapshot_tools() -> None:
+    tool_names = {tool["name"] for tool in ALL_TOOLS}
+
+    assert "get_rds_backup_storage_summary" in tool_names
+    assert "list_rds_snapshots_by_age_and_tags" in tool_names
+    assert "get_rds_instance_change_history" in tool_names
+    assert "get_rds_snapshot_cleanup_policy" in tool_names

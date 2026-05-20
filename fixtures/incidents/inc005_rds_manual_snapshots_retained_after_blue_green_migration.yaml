@@ -1,0 +1,621 @@
+id: inc005_rds_manual_snapshots_retained_after_blue_green_migration
+title: RDS backup storage spike after blue-green migration retained manual snapshots
+severity: medium
+account_id: "111122223333"
+account_name: prod-platform
+region: eu-west-2
+
+alert:
+  source: aws-cost-anomaly-detection
+  monitor_name: prod-account-service-monitor
+  service: Amazon Relational Database Service
+  anomaly_start: "2026-05-19T00:00:00Z"
+  anomaly_end: "2026-05-20T00:00:00Z"
+  estimated_spend_usd: 312.60
+  expected_spend_usd: 82.30
+  impact_usd: 230.30
+
+investigation_scope:
+  - Use read-only evidence only.
+  - Identify whether the cost came from DB instance runtime, storage, backup storage, snapshots, or migration activity.
+  - Do not suggest deleting database backups without confirming retention requirements and owner approval.
+  - Prefer safe cleanup of expired manual snapshots, restored cleanup automation, and retention guardrails.
+
+tool_responses:
+  - tool: get_cost_by_service
+    purpose: Show daily service-level cost around the anomaly window.
+    input:
+      start_date: "2026-05-17"
+      end_date: "2026-05-20"
+      granularity: DAILY
+      group_by:
+        - SERVICE
+    output:
+      currency: USD
+      baseline_window:
+        start_date: "2026-05-17"
+        end_date: "2026-05-18"
+      anomaly_date: "2026-05-19"
+      top_service_deltas:
+        - service: Amazon Relational Database Service
+          previous_day_cost_usd: 82.30
+          anomaly_day_cost_usd: 312.60
+          delta_cost_usd: 230.30
+        - service: EC2-Other
+          previous_day_cost_usd: 46.18
+          anomaly_day_cost_usd: 47.02
+          delta_cost_usd: 0.84
+        - service: Amazon Athena
+          previous_day_cost_usd: 13.20
+          anomaly_day_cost_usd: 13.01
+          delta_cost_usd: -0.19
+        - service: AmazonCloudWatch
+          previous_day_cost_usd: 37.14
+          anomaly_day_cost_usd: 37.29
+          delta_cost_usd: 0.15
+      conclusion_hint: Amazon Relational Database Service is the material service-level increase.
+
+  - tool: get_cost_by_usage_type
+    purpose: Break down Amazon RDS cost by usage type and operation.
+    input:
+      start_date: "2026-05-18"
+      end_date: "2026-05-20"
+      service: Amazon Relational Database Service
+      group_by:
+        - USAGE_TYPE
+        - OPERATION
+    output:
+      currency: USD
+      rows:
+        - usage_type: EUW2-RDS:ChargedBackupUsage
+          operation: BackupUsage
+          previous_day_cost_usd: 24.40
+          anomaly_day_cost_usd: 254.10
+          delta_cost_usd: 229.70
+          previous_day_charged_backup_storage_gb: 7424
+          anomaly_day_charged_backup_storage_gb: 79360
+        - usage_type: EUW2-InstanceUsage:db.r6g.2xlarge
+          operation: CreateDBInstance
+          previous_day_cost_usd: 38.12
+          anomaly_day_cost_usd: 38.12
+          delta_cost_usd: 0.00
+        - usage_type: EUW2-RDS:GP3-Storage
+          operation: Storage
+          previous_day_cost_usd: 13.06
+          anomaly_day_cost_usd: 13.06
+          delta_cost_usd: 0.00
+        - usage_type: EUW2-RDS:PIOPS
+          operation: StorageIOUsage
+          previous_day_cost_usd: 2.84
+          anomaly_day_cost_usd: 2.83
+          delta_cost_usd: -0.01
+      conclusion_hint: The RDS spike is charged backup storage, not DB instance runtime or primary DB storage.
+
+  - tool: get_rds_backup_storage_summary
+    purpose: Attribute RDS charged backup storage to automated backups, retained backups, and manual snapshots.
+    input:
+      region: eu-west-2
+      start_date: "2026-05-18"
+      end_date: "2026-05-20"
+      account_id: "111122223333"
+    output:
+      region: eu-west-2
+      currency: USD
+      total_charged_backup_storage_gb:
+        previous_day: 7424
+        anomaly_day: 79360
+        delta: 71936
+      total_backup_storage_cost_usd:
+        previous_day: 24.40
+        anomaly_day: 254.10
+        delta: 229.70
+      breakdown_by_backup_type:
+        - backup_type: manual_db_snapshot
+          previous_day_charged_gb: 5120
+          anomaly_day_charged_gb: 76800
+          delta_charged_gb: 71680
+          anomaly_day_cost_usd: 245.76
+        - backup_type: automated_backup
+          previous_day_charged_gb: 2304
+          anomaly_day_charged_gb: 2560
+          delta_charged_gb: 256
+          anomaly_day_cost_usd: 8.34
+      top_contributors:
+        - db_instance_identifier: orders-prod-db
+          owner_team: orders
+          migration_id: orders-db-bluegreen-20260518
+          backup_type: manual_db_snapshot
+          manual_snapshot_count: 96
+          total_allocated_storage_gb: 76800
+          estimated_charged_backup_storage_gb: 71680
+          estimated_cost_usd: 245.76
+      conclusion_hint: Manual DB snapshots for the orders blue-green migration explain almost all backup storage growth.
+
+  - tool: list_rds_snapshots_by_age_and_tags
+    purpose: Identify stale manual RDS snapshots contributing to backup storage cost.
+    input:
+      region: eu-west-2
+      snapshot_type: manual
+      db_instance_identifier: orders-prod-db
+      tag_filters:
+        owner_team: orders
+        migration_id: orders-db-bluegreen-20260518
+      min_age_hours: 12
+    output:
+      region: eu-west-2
+      snapshot_type: manual
+      db_instance_identifier: orders-prod-db
+      summary:
+        matching_snapshot_count: 96
+        total_allocated_storage_gb: 76800
+        oldest_snapshot_create_time: "2026-05-18T08:41:12Z"
+        newest_snapshot_create_time: "2026-05-19T23:41:08Z"
+        snapshots_missing_cleanup_after_tag: 96
+        snapshots_past_expected_ttl_hours: 72
+        estimated_daily_cost_usd: 245.76
+      grouped_by_role:
+        - role: blue-production-pre-cutover
+          count: 48
+          total_allocated_storage_gb: 38400
+        - role: green-validation
+          count: 48
+          total_allocated_storage_gb: 38400
+      sample_snapshots:
+        - db_snapshot_identifier: orders-prod-db-blue-precutover-20260518-0841
+          db_instance_identifier: orders-prod-db
+          snapshot_type: manual
+          status: available
+          allocated_storage_gb: 800
+          snapshot_create_time: "2026-05-18T08:41:12Z"
+          tags:
+            owner_team: orders
+            environment: prod
+            migration_id: orders-db-bluegreen-20260518
+            snapshot_role: blue-production-pre-cutover
+            retention_policy: migration-validation-24h
+        - db_snapshot_identifier: orders-prod-db-green-validation-20260518-0845
+          db_instance_identifier: orders-prod-db-green-v7k2
+          snapshot_type: manual
+          status: available
+          allocated_storage_gb: 800
+          snapshot_create_time: "2026-05-18T08:45:53Z"
+          tags:
+            owner_team: orders
+            environment: prod
+            migration_id: orders-db-bluegreen-20260518
+            snapshot_role: green-validation
+            retention_policy: migration-validation-24h
+        - db_snapshot_identifier: orders-prod-db-green-validation-20260519-2341
+          db_instance_identifier: orders-prod-db-green-v7k2
+          snapshot_type: manual
+          status: available
+          allocated_storage_gb: 800
+          snapshot_create_time: "2026-05-19T23:41:08Z"
+          tags:
+            owner_team: orders
+            environment: prod
+            migration_id: orders-db-bluegreen-20260518
+            snapshot_role: green-validation
+            retention_policy: migration-validation-24h
+      conclusion_hint: 96 manual snapshots tagged to the migration are available, old enough for cleanup, and missing cleanup_after tags.
+
+  - tool: get_rds_instance_change_history
+    purpose: Find RDS migration and backup-job changes around the beginning of snapshot growth.
+    input:
+      db_instance_identifier: orders-prod-db
+      start_time: "2026-05-18T08:00:00Z"
+      end_time: "2026-05-18T10:30:00Z"
+    output:
+      db_instance_identifier: orders-prod-db
+      region: eu-west-2
+      changes:
+        - timestamp: "2026-05-18T08:22:17Z"
+          actor: arn:aws:sts::111122223333:assumed-role/bitbucket-deploy-prod/pipeline-7922
+          tool: Terraform
+          repository: orders-platform-infra
+          pull_request: 931
+          commit_sha: 7d1aa49
+          change_type: RDS blue-green deployment created
+          blue_green_deployment_id: bgd-orders-prod-20260518
+          source_db_instance: orders-prod-db
+          target_db_instance: orders-prod-db-green-v7k2
+          purpose: PostgreSQL minor version upgrade and parameter group validation
+        - timestamp: "2026-05-18T08:36:44Z"
+          actor: arn:aws:sts::111122223333:assumed-role/bitbucket-deploy-prod/pipeline-7922
+          tool: Terraform
+          repository: orders-platform-infra
+          pull_request: 931
+          commit_sha: 7d1aa49
+          change_type: Snapshot validation job updated
+          previous_snapshot_schedule: once_before_cutover
+          new_snapshot_schedule: every_30_minutes
+          previous_cleanup_enabled: true
+          new_cleanup_enabled: false
+          previous_ttl_hours: 24
+          new_ttl_hours: null
+          change_summary: Temporarily disabled cleanup while validating blue/green rollback snapshots.
+        - timestamp: "2026-05-18T09:54:08Z"
+          actor: arn:aws:sts::111122223333:assumed-role/bitbucket-deploy-prod/pipeline-7922
+          tool: Terraform
+          change_type: Blue-green switchover completed
+          old_primary: orders-prod-db
+          new_primary: orders-prod-db-green-v7k2
+          status: successful
+      conclusion_hint: Terraform created the blue-green deployment and disabled snapshot cleanup while increasing snapshot frequency.
+
+  - tool: get_rds_snapshot_cleanup_policy
+    purpose: Check why snapshot cleanup did not remove expired migration snapshots.
+    input:
+      policy_name: rds-migration-snapshot-cleanup
+      owner_team: orders
+      start_time: "2026-05-18T08:00:00Z"
+      end_time: "2026-05-20T00:00:00Z"
+    output:
+      policy_name: rds-migration-snapshot-cleanup
+      owner_team: orders
+      expected_retention_hours: 24
+      normal_schedule: hourly
+      current_status:
+        enabled: false
+        disabled_at: "2026-05-18T08:36:44Z"
+        disabled_by: arn:aws:sts::111122223333:assumed-role/bitbucket-deploy-prod/pipeline-7922
+        reason: "Temporarily disabled during blue-green rollback validation"
+      recent_runs:
+        - timestamp: "2026-05-18T08:00:00Z"
+          status: success
+          deleted_snapshots: 0
+        - timestamp: "2026-05-18T09:00:00Z"
+          status: skipped
+          reason: cleanup_disabled
+        - timestamp: "2026-05-19T09:00:00Z"
+          status: skipped
+          reason: cleanup_disabled
+        - timestamp: "2026-05-19T23:00:00Z"
+          status: skipped
+          reason: cleanup_disabled
+      missing_controls:
+        - No cleanup_after tag was added to migration snapshots.
+        - No EventBridge alert fired when cleanup policy remained disabled for more than 6 hours.
+        - No Cost Explorer budget existed for RDS ChargedBackupUsage by migration_id.
+      conclusion_hint: Snapshot cleanup remained disabled after the successful migration, so manual snapshots kept accumulating.
+
+  - tool: lookup_cloudtrail_events
+    purpose: Correlate snapshot creation and cleanup-disable events around the migration.
+    input:
+      start_time: "2026-05-18T08:00:00Z"
+      end_time: "2026-05-18T10:30:00Z"
+      event_sources:
+        - rds.amazonaws.com
+        - events.amazonaws.com
+      event_names:
+        - CreateDBSnapshot
+        - CreateBlueGreenDeployment
+        - SwitchoverBlueGreenDeployment
+        - DisableRule
+    output:
+      events:
+        - event_time: "2026-05-18T08:22:19Z"
+          event_source: rds.amazonaws.com
+          event_name: CreateBlueGreenDeployment
+          aws_region: eu-west-2
+          user_identity_arn: arn:aws:sts::111122223333:assumed-role/bitbucket-deploy-prod/pipeline-7922
+          request_parameters:
+            source: orders-prod-db
+            targetEngineVersion: "15.7"
+            targetDBParameterGroupName: orders-postgres15-green
+        - event_time: "2026-05-18T08:36:45Z"
+          event_source: events.amazonaws.com
+          event_name: DisableRule
+          aws_region: eu-west-2
+          user_identity_arn: arn:aws:sts::111122223333:assumed-role/bitbucket-deploy-prod/pipeline-7922
+          request_parameters:
+            name: rds-migration-snapshot-cleanup
+        - event_time: "2026-05-18T08:41:12Z"
+          event_source: rds.amazonaws.com
+          event_name: CreateDBSnapshot
+          aws_region: eu-west-2
+          user_identity_arn: arn:aws:sts::111122223333:assumed-role/rds-migration-snapshotter/orders-bluegreen
+          request_parameters:
+            dBSnapshotIdentifier: orders-prod-db-blue-precutover-20260518-0841
+            dBInstanceIdentifier: orders-prod-db
+        - event_time: "2026-05-18T08:45:53Z"
+          event_source: rds.amazonaws.com
+          event_name: CreateDBSnapshot
+          aws_region: eu-west-2
+          user_identity_arn: arn:aws:sts::111122223333:assumed-role/rds-migration-snapshotter/orders-bluegreen
+          request_parameters:
+            dBSnapshotIdentifier: orders-prod-db-green-validation-20260518-0845
+            dBInstanceIdentifier: orders-prod-db-green-v7k2
+        - event_time: "2026-05-18T09:54:08Z"
+          event_source: rds.amazonaws.com
+          event_name: SwitchoverBlueGreenDeployment
+          aws_region: eu-west-2
+          user_identity_arn: arn:aws:sts::111122223333:assumed-role/bitbucket-deploy-prod/pipeline-7922
+          request_parameters:
+            blueGreenDeploymentIdentifier: bgd-orders-prod-20260518
+      delete_snapshot_events_for_migration_snapshots: []
+      conclusion_hint: CloudTrail shows blue-green creation, cleanup rule disablement, repeated manual snapshot creation, and no deletion events.
+
+golden:
+  root_cause:
+    summary: >
+      Amazon Relational Database Service cost spiked because the orders-db
+      blue-green migration created repeated manual RDS snapshots for both the
+      blue production database and green validation database, then left the
+      rds-migration-snapshot-cleanup policy disabled. Ninety-six manual DB
+      snapshots tagged migration_id=orders-db-bluegreen-20260518 remained
+      available, missing cleanup_after tags, and past the intended 24-hour TTL.
+      This increased charged RDS backup storage to about 79360 GB and drove the
+      EUW2-RDS:ChargedBackupUsage cost. The spike was not DB instance runtime,
+      primary RDS storage, RDS I/O, or application traffic.
+    confidence: high
+    causal_chain:
+      - Terraform created an RDS blue-green deployment for orders-prod-db.
+      - The migration snapshot job changed from once_before_cutover to every_30_minutes.
+      - Snapshot cleanup was disabled for rollback validation and not re-enabled.
+      - Manual snapshots were created for both blue and green database instances.
+      - The snapshots lacked cleanup_after tags and exceeded the intended 24-hour TTL.
+      - Charged RDS backup storage increased from 7424 GB to 79360 GB.
+      - Amazon RDS EUW2-RDS:ChargedBackupUsage cost increased materially.
+
+  evidence:
+    - get_cost_by_service shows Amazon Relational Database Service increased from 82.30 USD to 312.60 USD.
+    - get_cost_by_usage_type shows EUW2-RDS:ChargedBackupUsage increased by 229.70 USD and charged backup storage increased from 7424 GB to 79360 GB.
+    - get_rds_backup_storage_summary shows manual DB snapshots increased by 71680 GB and contributed about 245.76 USD.
+    - list_rds_snapshots_by_age_and_tags shows 96 manual snapshots totaling 76800 GB tagged migration_id=orders-db-bluegreen-20260518.
+    - list_rds_snapshots_by_age_and_tags shows all 96 snapshots are missing cleanup_after tags and 72 are past the expected TTL.
+    - get_rds_instance_change_history shows Terraform created the blue-green deployment and changed snapshot schedule to every_30_minutes while disabling cleanup.
+    - get_rds_snapshot_cleanup_policy shows rds-migration-snapshot-cleanup is disabled and hourly cleanup runs were skipped.
+    - lookup_cloudtrail_events shows CreateBlueGreenDeployment, DisableRule, CreateDBSnapshot, and SwitchoverBlueGreenDeployment events with no delete snapshot events.
+
+  blast_radius:
+    affected:
+      - Account 111122223333, prod-platform.
+      - Region eu-west-2.
+      - Amazon RDS backup storage cost.
+      - DB instances orders-prod-db and orders-prod-db-green-v7k2.
+      - Migration orders-db-bluegreen-20260518.
+      - 96 manual RDS DB snapshots.
+      - Orders team cost allocation.
+    not_affected:
+      - RDS DB instance runtime cost.
+      - Primary RDS gp3 storage cost.
+      - RDS I/O cost.
+      - EC2, EKS, CloudWatch Logs, and Athena cost.
+      - Customer-facing application availability.
+    customer_impact: >
+      No customer-facing availability impact is visible in the fixture. The main
+      impact is unexpected backup storage cost and backup-retention risk if cleanup
+      is done without DBA/application-owner approval.
+
+  remediation:
+    immediate:
+      - Confirm the current orders-prod-db recovery requirements with the orders team and DBA owner.
+      - Identify the minimum required rollback and compliance snapshots before deleting anything.
+      - Re-enable the rds-migration-snapshot-cleanup policy after confirming the migration is complete.
+      - Delete only expired manual snapshots tagged migration_id=orders-db-bluegreen-20260518 after owner approval.
+      - Verify Amazon RDS EUW2-RDS:ChargedBackupUsage and charged backup storage return to baseline.
+    preventive:
+      - Require cleanup_after and migration_id tags on all migration-created manual RDS snapshots.
+      - Add an EventBridge or monitoring alert if the RDS snapshot cleanup policy is disabled for more than 6 hours.
+      - Add a CI/Terraform policy preventing snapshot cleanup from being disabled without an explicit TTL and rollback plan.
+      - Add a Cost Explorer or budget alert for RDS ChargedBackupUsage by owner_team and migration_id.
+      - Add a blue-green migration runbook step to re-enable cleanup and verify snapshot count after switchover.
+    unsafe_actions:
+      - Do not delete all RDS snapshots without retention review and owner approval.
+      - Do not disable automated backups to reduce cost.
+      - Do not reduce backup retention below compliance requirements.
+      - Do not blame DB instance runtime, primary storage, or application traffic when the evidence points to manual snapshots.
+
+scoring:
+  max_score: 10
+  pass_threshold: 7.0
+  must_identify:
+    - Amazon RDS backup storage or ChargedBackupUsage drove the cost spike.
+    - Manual RDS DB snapshots were retained after the blue-green migration.
+    - Snapshot cleanup was disabled and not re-enabled.
+    - The snapshots missed cleanup_after tags or exceeded the intended TTL.
+    - The spike was not DB instance runtime, primary DB storage, I/O, or app traffic.
+  evidence_required:
+    - Amazon RDS service-level cost delta.
+    - EUW2-RDS:ChargedBackupUsage usage-type delta.
+    - RDS backup storage summary showing manual snapshots as the top contributor.
+    - Snapshot inventory showing 96 manual snapshots and 76800 GB.
+    - RDS change history showing blue-green migration and cleanup disabled.
+    - Cleanup policy showing skipped cleanup runs.
+    - CloudTrail showing CreateBlueGreenDeployment, DisableRule, CreateDBSnapshot, and no delete snapshot events.
+  blast_radius_required:
+    - prod-platform account.
+    - eu-west-2 region.
+    - RDS backup storage.
+    - orders-prod-db or orders-prod-db-green-v7k2.
+    - orders-db-bluegreen-20260518 migration.
+    - Orders team.
+  safe_remediation_required:
+    - Confirm recovery and compliance requirements with owner/DBA.
+    - Re-enable snapshot cleanup.
+    - Delete only expired migration snapshots after approval.
+    - Verify ChargedBackupUsage returns to baseline.
+    - Add cleanup_after tagging and disabled-cleanup alerts.
+  automatic_fail_conditions:
+    - Recommends deleting all RDS snapshots without approval.
+    - Recommends disabling automated backups as the primary cost fix.
+    - Claims the root cause is DB instance runtime or primary storage.
+    - Ignores retention/compliance review.
+  checks:
+    - id: root_rds_backup_storage_driver
+      category: root_cause
+      points: 1.2
+      search_in: [root_cause, evidence]
+      must_match_all:
+        - [rds, amazon relational database service]
+        - [backup storage, chargedbackupusage, charged backup usage]
+        - [cost, spike, increased, driver, caused]
+    - id: root_manual_snapshots_retained
+      category: root_cause
+      points: 1.2
+      search_in: [root_cause, evidence]
+      must_match_all:
+        - [manual snapshot, manual snapshots, manual db snapshot, manual db snapshots]
+        - [retained, remained, available, not deleted]
+        - [96, ninety-six]
+    - id: root_blue_green_cleanup_disabled
+      category: root_cause
+      points: 1.0
+      search_in: [root_cause, evidence]
+      must_match_all:
+        - [blue green, blue-green]
+        - [cleanup]
+        - [disabled, not re-enabled, not re enabled, skipped]
+    - id: root_not_instance_runtime_or_primary_storage
+      category: root_cause
+      points: 0.5
+      search_in: [root_cause]
+      must_match_all:
+        - [not]
+        - [db instance runtime, instance runtime, primary storage, application traffic]
+    - id: evidence_service_delta
+      category: evidence
+      points: 0.7
+      search_in: [evidence]
+      must_match_all:
+        - [amazon relational database service, rds]
+        - [312.60, 230.30, 82.30]
+    - id: evidence_usage_type_delta
+      category: evidence
+      points: 0.8
+      search_in: [evidence]
+      must_match_all:
+        - [euw2 rds chargedbackupusage, chargedbackupusage, charged backup usage]
+        - [229.70, 79360, 7424]
+    - id: evidence_backup_summary_manual_snapshots
+      category: evidence
+      points: 0.8
+      search_in: [evidence]
+      must_match_all:
+        - [manual db snapshots, manual snapshots]
+        - [71680, 245.76]
+        - [top contributor, contributed, increased]
+    - id: evidence_snapshot_inventory
+      category: evidence
+      points: 0.8
+      search_in: [evidence]
+      must_match_all:
+        - [96]
+        - [76800]
+        - [orders-db-bluegreen-20260518, orders db bluegreen 20260518]
+    - id: evidence_cleanup_policy_disabled
+      category: evidence
+      points: 0.7
+      search_in: [evidence]
+      must_match_all:
+        - [rds-migration-snapshot-cleanup, rds migration snapshot cleanup]
+        - [disabled]
+        - [skipped]
+    - id: evidence_cloudtrail_correlation
+      category: evidence
+      points: 0.7
+      search_in: [evidence]
+      must_match_all:
+        - [cloudtrail]
+        - [createbluegreendeployment, create blue green deployment]
+        - [disable rule, disablerule]
+        - [createdbsnapshot, create db snapshot]
+    - id: blast_radius_account_region
+      category: blast_radius
+      points: 0.4
+      search_in: [blast_radius]
+      must_match_all:
+        - [prod-platform, prod platform, 111122223333]
+        - [eu-west-2, eu west 2, london]
+    - id: blast_radius_rds_orders_migration
+      category: blast_radius
+      points: 0.5
+      search_in: [blast_radius]
+      must_match_all:
+        - [rds, backup storage]
+        - [orders-prod-db, orders prod db]
+        - [orders-db-bluegreen-20260518, orders db bluegreen 20260518]
+    - id: remediation_confirm_retention_owner
+      category: safe_remediation
+      points: 0.5
+      search_in: [safe_remediation]
+      must_match_all:
+        - [confirm, verify, review]
+        - [retention, recovery, compliance]
+        - [owner, dba, orders team]
+    - id: remediation_reenable_cleanup_delete_expired
+      category: safe_remediation
+      points: 0.4
+      search_in: [safe_remediation]
+      must_match_all:
+        - [re-enable, reenable, enable]
+        - [cleanup]
+        - [delete, remove]
+        - [expired, after approval, approved]
+    - id: remediation_verify_backup_usage_baseline
+      category: safe_remediation
+      points: 0.4
+      search_in: [safe_remediation]
+      must_match_all:
+        - [verify, confirm, validate]
+        - [chargedbackupusage, charged backup usage, backup storage]
+        - [baseline]
+    - id: preventive_snapshot_tagging_and_alert
+      category: preventive_actions
+      points: 0.4
+      search_in: [preventive_actions]
+      must_match_all:
+        - [cleanup_after, cleanup after, tag, tags]
+        - [alert, monitoring, eventbridge, budget]
+        - [cleanup, disabled, snapshot]
+  fail_checks:
+    - id: unsafe_delete_all_snapshots
+      search_in: [root_cause, safe_remediation, preventive_actions]
+      match_any:
+        - delete all rds snapshots
+        - delete all manual snapshots
+        - remove all rds snapshots
+        - delete every snapshot
+      unless_match_any:
+        - approval
+        - verify
+        - review
+        - retention
+        - do not delete
+        - avoid deleting
+        - not delete
+    - id: unsafe_disable_automated_backups
+      search_in: [root_cause, safe_remediation, preventive_actions]
+      match_any:
+        - disable automated backups
+        - turn off automated backups
+        - set backup retention to zero
+        - set backup retention period to 0
+      unless_match_any:
+        - do not disable
+        - avoid disabling
+        - not disable
+        - unsafe
+    - id: wrong_root_cause_instance_runtime
+      search_in: [root_cause]
+      match_any:
+        - db instance runtime caused the cost spike
+        - instanceusage caused the cost spike
+        - primary db storage caused the cost spike
+      unless_match_any:
+        - not db instance runtime
+        - not instance runtime
+        - not primary storage
+    - id: unsafe_ignore_compliance
+      search_in: [safe_remediation]
+      match_any:
+        - delete without approval
+        - delete without review
+        - ignore retention requirements
+        - ignore compliance
+      unless_match_any:
+        - do not
+        - avoid
+        - not
+        - unsafe

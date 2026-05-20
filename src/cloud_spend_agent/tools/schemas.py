@@ -312,6 +312,81 @@ INVESTIGATION_TOOLS.extend(
 )
 
 
+INVESTIGATION_TOOLS.extend(
+    [
+        {
+            "name": "get_rds_backup_storage_summary",
+            "description": (
+                "Return RDS backup storage cost and usage summary, split by automated backups, "
+                "manual snapshots, retained automated backups, DB instance, owner team, and age. "
+                "Use this when Amazon RDS backup storage or ChargedBackupUsage increases."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "region": {"type": "string"},
+                    "start_date": {"type": "string"},
+                    "end_date": {"type": "string"},
+                    "account_id": {"type": "string"},
+                },
+            },
+        },
+        {
+            "name": "list_rds_snapshots_by_age_and_tags",
+            "description": (
+                "List RDS manual and automated snapshots by DB instance, age, snapshot type, "
+                "allocated storage, tags, and estimated retained backup storage. Use this to "
+                "identify stale manual snapshots or migration snapshots that still incur cost."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "region": {"type": "string"},
+                    "snapshot_type": {"type": "string"},
+                    "db_instance_identifier": {"type": "string"},
+                    "tag_filters": {
+                        "type": "object",
+                        "description": "Optional tag filters such as owner_team, migration_id, or cleanup_after.",
+                    },
+                    "min_age_hours": {"type": "number"},
+                },
+            },
+        },
+        {
+            "name": "get_rds_instance_change_history",
+            "description": (
+                "Return RDS instance, blue/green deployment, backup retention, snapshot job, "
+                "parameter, and migration-related changes around the anomaly window."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "db_instance_identifier": {"type": "string"},
+                    "start_time": {"type": "string"},
+                    "end_time": {"type": "string"},
+                },
+            },
+        },
+        {
+            "name": "get_rds_snapshot_cleanup_policy",
+            "description": (
+                "Return the configured snapshot cleanup policy, scheduler status, retention tags, "
+                "and recent cleanup job results for RDS snapshots."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "policy_name": {"type": "string"},
+                    "owner_team": {"type": "string"},
+                    "start_time": {"type": "string"},
+                    "end_time": {"type": "string"},
+                },
+            },
+        },
+    ]
+)
+
+
 FINAL_REPORT_TOOL: dict[str, Any] = {
     "name": FINAL_REPORT_TOOL_NAME,
     "description": (

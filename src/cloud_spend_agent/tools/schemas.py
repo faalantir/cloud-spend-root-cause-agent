@@ -244,6 +244,74 @@ INVESTIGATION_TOOLS.extend(
 )
 
 
+INVESTIGATION_TOOLS.extend(
+    [
+        {
+            "name": "get_athena_query_execution_summary",
+            "description": (
+                "Summarize Athena query executions by workgroup, caller, dataset, query label, "
+                "execution count, bytes scanned, and estimated cost. Use this when Amazon Athena "
+                "cost or data scanned usage increases."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "workgroup": {"type": "string"},
+                    "start_time": {"type": "string"},
+                    "end_time": {"type": "string"},
+                    "account_id": {"type": "string"},
+                    "region": {"type": "string"},
+                },
+            },
+        },
+        {
+            "name": "get_athena_query_execution_details",
+            "description": (
+                "Return representative Athena query execution details including SQL excerpt, "
+                "DataScannedInBytes, caller, workgroup, output location, and query template diff."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "query_execution_id": {"type": "string"},
+                    "include_query_text": {"type": "boolean"},
+                },
+            },
+        },
+        {
+            "name": "get_glue_table_partition_summary",
+            "description": (
+                "Inspect AWS Glue table metadata, partition keys, storage format, compression, "
+                "table size, and whether a query used partition pruning."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "database": {"type": "string"},
+                    "table": {"type": "string"},
+                    "query_execution_id": {"type": "string"},
+                },
+            },
+        },
+        {
+            "name": "get_quicksight_dataset_history",
+            "description": (
+                "Return QuickSight dataset, dashboard, refresh schedule, SQL template, and deployment "
+                "changes around the anomaly window. Use this to connect Athena query cost to BI changes."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "dataset_id": {"type": "string"},
+                    "start_time": {"type": "string"},
+                    "end_time": {"type": "string"},
+                },
+            },
+        },
+    ]
+)
+
+
 FINAL_REPORT_TOOL: dict[str, Any] = {
     "name": FINAL_REPORT_TOOL_NAME,
     "description": (

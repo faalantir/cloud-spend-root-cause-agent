@@ -24,3 +24,12 @@ def test_tool_schemas_include_ebs_and_kubernetes_storage_tools() -> None:
     assert "list_ebs_volumes_by_state_and_tags" in tool_names
     assert "get_kubernetes_persistent_volume_summary" in tool_names
     assert "get_kubernetes_statefulset_history" in tool_names
+
+
+def test_tool_schemas_include_athena_glue_and_quicksight_tools() -> None:
+    tool_names = {tool["name"] for tool in ALL_TOOLS}
+
+    assert "get_athena_query_execution_summary" in tool_names
+    assert "get_athena_query_execution_details" in tool_names
+    assert "get_glue_table_partition_summary" in tool_names
+    assert "get_quicksight_dataset_history" in tool_names

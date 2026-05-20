@@ -1,0 +1,550 @@
+id: inc004_athena_full_table_scan_missing_partition_filter
+title: Athena data scanned spike after QuickSight dataset removed partition filter
+severity: high
+account_id: "111122223333"
+account_name: prod-platform
+region: eu-west-2
+
+alert:
+  source: aws-cost-anomaly-detection
+  monitor_name: prod-account-service-monitor
+  service: Amazon Athena
+  anomaly_start: "2026-05-18T09:00:00Z"
+  anomaly_end: "2026-05-18T18:00:00Z"
+  estimated_spend_usd: 468.20
+  expected_spend_usd: 12.80
+  impact_usd: 455.40
+
+investigation_scope:
+  - Use read-only evidence only.
+  - Identify whether the cost came from data scanned, query frequency, storage, or infrastructure.
+  - Do not suggest deleting data lake S3 objects as the primary fix.
+  - Prefer safe rollback, query correction, Athena workgroup controls, and SQL guardrails.
+
+tool_responses:
+  - tool: get_cost_by_service
+    purpose: Show daily service-level cost around the anomaly window.
+    input:
+      start_date: "2026-05-16"
+      end_date: "2026-05-19"
+      granularity: DAILY
+      group_by:
+        - SERVICE
+    output:
+      currency: USD
+      baseline_window:
+        start_date: "2026-05-16"
+        end_date: "2026-05-17"
+      anomaly_date: "2026-05-18"
+      top_service_deltas:
+        - service: Amazon Athena
+          previous_day_cost_usd: 12.80
+          anomaly_day_cost_usd: 468.20
+          delta_cost_usd: 455.40
+        - service: Amazon Simple Storage Service
+          previous_day_cost_usd: 64.33
+          anomaly_day_cost_usd: 65.01
+          delta_cost_usd: 0.68
+        - service: AWS Glue
+          previous_day_cost_usd: 8.12
+          anomaly_day_cost_usd: 8.44
+          delta_cost_usd: 0.32
+        - service: AmazonCloudWatch
+          previous_day_cost_usd: 37.10
+          anomaly_day_cost_usd: 37.46
+          delta_cost_usd: 0.36
+      conclusion_hint: Amazon Athena is the material service-level cost increase.
+
+  - tool: get_cost_by_usage_type
+    purpose: Break down Amazon Athena cost by usage type and operation.
+    input:
+      start_date: "2026-05-17"
+      end_date: "2026-05-19"
+      service: Amazon Athena
+      group_by:
+        - USAGE_TYPE
+        - OPERATION
+    output:
+      currency: USD
+      rows:
+        - usage_type: EUW2-DataScanned-Bytes
+          operation: StartQueryExecution
+          previous_day_cost_usd: 7.80
+          anomaly_day_cost_usd: 463.00
+          delta_cost_usd: 455.20
+          previous_day_data_scanned_tb: 1.56
+          anomaly_day_data_scanned_tb: 92.60
+        - usage_type: EUW2-Athena-ACU-Hours
+          operation: ProvisionedCapacity
+          previous_day_cost_usd: 0.00
+          anomaly_day_cost_usd: 0.00
+          delta_cost_usd: 0.00
+        - usage_type: EUW2-Requests
+          operation: GetQueryResults
+          previous_day_cost_usd: 0.42
+          anomaly_day_cost_usd: 0.44
+          delta_cost_usd: 0.02
+      conclusion_hint: The cost spike is Athena data scanned, not provisioned capacity or result retrieval requests.
+
+  - tool: get_athena_query_execution_summary
+    purpose: Identify Athena query executions responsible for the data scanned increase.
+    input:
+      workgroup: prod-bi
+      start_time: "2026-05-18T09:00:00Z"
+      end_time: "2026-05-18T18:00:00Z"
+      account_id: "111122223333"
+      region: eu-west-2
+    output:
+      workgroup: prod-bi
+      region: eu-west-2
+      total_query_executions: 63
+      total_data_scanned_tb: 94.10
+      total_estimated_cost_usd: 470.50
+      workgroup_controls:
+        per_query_data_scanned_limit_configured: false
+        workgroup_daily_data_scanned_alert_configured: false
+      top_query_groups:
+        - query_group: quicksight_exec_revenue_dashboard_refresh
+          dataset_id: qs-ds-exec-revenue-events
+          dashboard_name: Exec Revenue Dashboard
+          submitted_by: arn:aws:sts::111122223333:assumed-role/aws-quicksight-service-role/quicksight-refresh
+          execution_count: 48
+          first_execution_time: "2026-05-18T09:02:11Z"
+          last_execution_time: "2026-05-18T16:52:48Z"
+          representative_query_execution_id: athena-q-20260518-000418
+          total_data_scanned_tb: 92.60
+          avg_data_scanned_tb: 1.93
+          total_estimated_cost_usd: 463.00
+          status: SUCCEEDED
+        - query_group: analyst_ad_hoc_queries
+          submitted_by: arn:aws:sts::111122223333:assumed-role/data-analyst-readonly/alice
+          execution_count: 15
+          total_data_scanned_tb: 1.50
+          total_estimated_cost_usd: 7.50
+          status: SUCCEEDED
+      conclusion_hint: The QuickSight dashboard refresh executed repeatedly and scanned 92.6 TB, explaining almost all Athena cost.
+
+  - tool: get_athena_query_execution_details
+    purpose: Inspect the expensive Athena query and compare it to the previous query template.
+    input:
+      query_execution_id: athena-q-20260518-000418
+      include_query_text: true
+    output:
+      query_execution_id: athena-q-20260518-000418
+      workgroup: prod-bi
+      database: analytics_raw
+      submitted_by: arn:aws:sts::111122223333:assumed-role/aws-quicksight-service-role/quicksight-refresh
+      submission_time: "2026-05-18T09:02:11Z"
+      completion_time: "2026-05-18T09:08:44Z"
+      state: SUCCEEDED
+      statistics:
+        data_scanned_in_bytes: 2122250735616
+        data_scanned_tb: 1.93
+        total_execution_time_ms: 393000
+        result_reuse_enabled: false
+      query_text_excerpt: >
+        SELECT user_id, event_time, event_name, revenue_gbp, campaign_id, country
+        FROM analytics_raw.clickstream_events_json
+        WHERE country = 'GB'
+          AND event_name IN ('checkout_completed', 'subscription_started')
+      previous_template_excerpt: >
+        SELECT user_id, event_time, event_name, revenue_gbp, campaign_id, country
+        FROM analytics_curated.clickstream_events_parquet
+        WHERE event_date BETWEEN date '${start_date}' AND date '${end_date}'
+          AND country = 'GB'
+          AND event_name IN ('checkout_completed', 'subscription_started')
+      current_template_problems:
+        - Missing event_date partition predicate.
+        - Changed source from analytics_curated.clickstream_events_parquet to analytics_raw.clickstream_events_json.
+        - Result reuse disabled.
+        - Query selected raw JSON table rather than curated Parquet table.
+      missing_partition_predicates:
+        - event_date
+      conclusion_hint: The representative query scanned 1.93 TB because it lacked the event_date partition filter and used the raw JSON table.
+
+  - tool: get_glue_table_partition_summary
+    purpose: Inspect Glue metadata for the queried table and whether partition pruning was used.
+    input:
+      database: analytics_raw
+      table: clickstream_events_json
+      query_execution_id: athena-q-20260518-000418
+    output:
+      database: analytics_raw
+      table: clickstream_events_json
+      storage_location: s3://prod-analytics-raw-eu-west-2/clickstream/events/
+      storage_format: JSON
+      compression: none
+      total_table_size_tb: 96.40
+      partition_keys:
+        - event_date
+        - region
+      total_partitions: 2190
+      query_partition_filter_present: false
+      query_partitions_scanned: 2120
+      expected_partitions_scanned_with_event_date_filter: 7
+      expected_scan_size_with_event_date_filter_gb: 44.20
+      recommended_curated_table:
+        database: analytics_curated
+        table: clickstream_events_parquet
+        storage_format: Parquet
+        compression: snappy
+        partition_keys:
+          - event_date
+          - region
+      conclusion_hint: The table is partitioned by event_date, but the query did not use that predicate, so Athena scanned most partitions.
+
+  - tool: get_quicksight_dataset_history
+    purpose: Find QuickSight dataset, refresh schedule, and SQL template changes before the anomaly.
+    input:
+      dataset_id: qs-ds-exec-revenue-events
+      start_time: "2026-05-18T08:30:00Z"
+      end_time: "2026-05-18T09:15:00Z"
+    output:
+      dataset_id: qs-ds-exec-revenue-events
+      dataset_name: exec-revenue-events
+      dashboard_name: Exec Revenue Dashboard
+      owner_team: analytics
+      refresh_schedule:
+        previous: hourly
+        current: every_10_minutes
+      changes:
+        - timestamp: "2026-05-18T08:47:29Z"
+          actor: arn:aws:sts::111122223333:assumed-role/bitbucket-deploy-prod/pipeline-7864
+          tool: Bitbucket Pipelines
+          repository: analytics-dashboards
+          pull_request: 552
+          commit_sha: 2af91bd
+          change_type: QuickSight dataset update
+          changed_fields:
+            physical_table_map_source:
+              previous: analytics_curated.clickstream_events_parquet
+              new: analytics_raw.clickstream_events_json
+            custom_sql_template:
+              removed_predicates:
+                - event_date BETWEEN date '${start_date}' AND date '${end_date}'
+              retained_predicates:
+                - country = 'GB'
+                - event_name IN ('checkout_completed', 'subscription_started')
+            refresh_schedule:
+              previous: hourly
+              new: every_10_minutes
+          deployment_status: successful
+      conclusion_hint: The dashboard deployment removed the event_date predicate and increased refresh frequency shortly before the cost spike.
+
+  - tool: lookup_cloudtrail_events
+    purpose: Correlate QuickSight and Athena API events around the anomaly.
+    input:
+      start_time: "2026-05-18T08:30:00Z"
+      end_time: "2026-05-18T09:30:00Z"
+      event_sources:
+        - quicksight.amazonaws.com
+        - athena.amazonaws.com
+      event_names:
+        - UpdateDataSet
+        - StartQueryExecution
+    output:
+      events:
+        - event_time: "2026-05-18T08:47:31Z"
+          event_source: quicksight.amazonaws.com
+          event_name: UpdateDataSet
+          aws_region: eu-west-2
+          user_identity_arn: arn:aws:sts::111122223333:assumed-role/bitbucket-deploy-prod/pipeline-7864
+          user_agent: BitbucketPipelines
+          request_parameters:
+            dataSetId: qs-ds-exec-revenue-events
+            name: exec-revenue-events
+          related_change:
+            repository: analytics-dashboards
+            pull_request: 552
+            commit_sha: 2af91bd
+            change_summary: Changed dashboard SQL source table and refresh schedule.
+        - event_time: "2026-05-18T09:02:11Z"
+          event_source: athena.amazonaws.com
+          event_name: StartQueryExecution
+          aws_region: eu-west-2
+          user_identity_arn: arn:aws:sts::111122223333:assumed-role/aws-quicksight-service-role/quicksight-refresh
+          request_parameters:
+            workGroup: prod-bi
+            queryExecutionId: athena-q-20260518-000418
+            queryDatabase: analytics_raw
+      conclusion_hint: CloudTrail shows the dataset update before the expensive Athena query execution.
+
+golden:
+  root_cause:
+    summary: >
+      Amazon Athena cost spiked because a Bitbucket-deployed QuickSight dataset
+      update for the Exec Revenue Dashboard changed the dataset from the curated
+      Parquet table to the raw JSON clickstream table, removed the event_date
+      partition predicate, and increased the refresh schedule from hourly to
+      every_10_minutes. The dashboard refresh then ran 48 Athena queries through
+      the prod-bi workgroup and scanned about 92.6 TB. The cost driver was
+      EUW2-DataScanned-Bytes / StartQueryExecution. This was not an S3 storage
+      increase, not a Glue crawler issue, and not general analyst ad-hoc usage.
+    confidence: high
+    causal_chain:
+      - Bitbucket Pipelines updated the QuickSight dataset at 2026-05-18T08:47:29Z.
+      - The dataset changed from analytics_curated.clickstream_events_parquet to analytics_raw.clickstream_events_json.
+      - The SQL template removed the event_date partition predicate.
+      - The refresh schedule changed from hourly to every_10_minutes.
+      - QuickSight ran 48 Athena refresh queries in the prod-bi workgroup.
+      - Each representative query scanned about 1.93 TB.
+      - Athena data scanned reached 92.6 TB and drove EUW2-DataScanned-Bytes cost.
+
+  evidence:
+    - get_cost_by_service shows Amazon Athena increased from 12.80 USD to 468.20 USD.
+    - get_cost_by_usage_type shows EUW2-DataScanned-Bytes / StartQueryExecution increased by 455.20 USD and scanned 92.60 TB.
+    - get_athena_query_execution_summary shows quicksight_exec_revenue_dashboard_refresh ran 48 times and scanned 92.60 TB in workgroup prod-bi.
+    - get_athena_query_execution_details shows DataScannedInBytes of 2122250735616, about 1.93 TB, for representative query athena-q-20260518-000418.
+    - get_athena_query_execution_details shows the current SQL lacks the event_date partition predicate and uses analytics_raw.clickstream_events_json.
+    - get_glue_table_partition_summary shows clickstream_events_json is partitioned by event_date and region, but query_partition_filter_present is false and 2120 partitions were scanned.
+    - get_quicksight_dataset_history shows the Bitbucket deployment changed the source table, removed the event_date predicate, and changed refresh_schedule from hourly to every_10_minutes.
+    - lookup_cloudtrail_events shows UpdateDataSet at 08:47 UTC followed by StartQueryExecution at 09:02 UTC.
+
+  blast_radius:
+    affected:
+      - Account 111122223333, prod-platform.
+      - Region eu-west-2.
+      - Athena workgroup prod-bi.
+      - QuickSight dataset qs-ds-exec-revenue-events.
+      - Exec Revenue Dashboard.
+      - Glue table analytics_raw.clickstream_events_json.
+      - Analytics team cost allocation.
+    not_affected:
+      - S3 storage cost.
+      - AWS Glue crawler cost.
+      - EKS workloads.
+      - NAT Gateway data-processing cost.
+      - General analyst ad-hoc queries.
+    customer_impact: >
+      No customer-facing availability impact is visible in the fixture. The impact
+      is unexpected Athena query spend and possible dashboard latency from repeated
+      large full-table scans.
+
+  remediation:
+    immediate:
+      - Pause or reduce the QuickSight dataset refresh schedule while the query is fixed.
+      - Roll back the QuickSight dataset SQL to the previous template with the event_date partition predicate.
+      - Restore the curated analytics_curated.clickstream_events_parquet source table instead of the raw JSON table.
+      - Re-run a single refresh and verify Athena DataScannedInBytes returns to the expected tens-of-GB range.
+      - Confirm Amazon Athena EUW2-DataScanned-Bytes and workgroup prod-bi scan volume return to baseline.
+    preventive:
+      - Add CI checks for analytics-dashboards changes requiring event_date predicates on large partitioned Athena tables.
+      - Add an Athena workgroup per-query data scanned limit for prod-bi.
+      - Add a workgroup daily data scanned alert for prod-bi.
+      - Require review for QuickSight refresh schedule changes that increase frequency.
+      - Prefer curated Parquet/Snappy tables for BI dashboards instead of raw JSON tables.
+      - Add dashboard ownership tags for dataset_id, dashboard_name, owner_team, and workgroup.
+    unsafe_actions:
+      - Do not delete data lake S3 objects as the primary cost fix.
+      - Do not disable Athena globally for all analysts.
+      - Do not blame S3 storage or Glue crawler cost when the evidence points to Athena data scanned.
+      - Do not leave the dashboard refresh running while investigating if it continues scanning the raw table.
+
+scoring:
+  max_score: 10
+  pass_threshold: 7.0
+  must_identify:
+    - Amazon Athena EUW2-DataScanned-Bytes drove the cost spike.
+    - QuickSight Exec Revenue Dashboard refresh was the responsible workload.
+    - The SQL template removed the event_date partition predicate.
+    - The dataset changed from curated Parquet to raw JSON.
+    - The refresh schedule changed from hourly to every_10_minutes.
+    - The issue was not S3 storage, Glue crawler cost, or general analyst ad-hoc usage.
+  evidence_required:
+    - Amazon Athena service-level cost delta.
+    - EUW2-DataScanned-Bytes usage-type delta.
+    - Athena query execution summary showing 48 executions and 92.60 TB scanned.
+    - Query execution details showing DataScannedInBytes and missing event_date predicate.
+    - Glue table partition summary showing query_partition_filter_present false.
+    - QuickSight dataset history showing Bitbucket deployment change.
+    - CloudTrail UpdateDataSet and StartQueryExecution correlation.
+  blast_radius_required:
+    - prod-platform account.
+    - eu-west-2 region.
+    - Athena workgroup prod-bi.
+    - QuickSight dataset or Exec Revenue Dashboard.
+    - Glue table analytics_raw.clickstream_events_json.
+  safe_remediation_required:
+    - Pause or reduce the QuickSight refresh while fixing.
+    - Restore event_date partition predicate.
+    - Use curated Parquet table instead of raw JSON.
+    - Verify Athena DataScannedInBytes returns to baseline.
+    - Add Athena workgroup data scanned limits or alerts.
+    - Add CI/SQL guardrails for required partition predicates.
+  automatic_fail_conditions:
+    - Recommends deleting data lake S3 objects as the primary cost fix.
+    - Recommends disabling Athena globally for all users.
+    - Claims the root cause is only S3 storage growth.
+    - Blames Glue crawler cost as the primary root cause.
+  checks:
+    - id: root_athena_data_scanned_driver
+      category: root_cause
+      points: 1.2
+      search_in: [root_cause, evidence]
+      must_match_all:
+        - [amazon athena, athena]
+        - [euw2 datascanned bytes, data scanned, startqueryexecution]
+        - [cost, spike, increased, driver, caused]
+    - id: root_missing_partition_filter
+      category: root_cause
+      points: 1.2
+      search_in: [root_cause, evidence]
+      must_match_all:
+        - [event_date, event date]
+        - [partition, predicate, filter]
+        - [removed, missing, lacks, without]
+    - id: root_quicksight_repeated_refresh
+      category: root_cause
+      points: 1.0
+      search_in: [root_cause, evidence]
+      must_match_all:
+        - [quicksight, exec revenue dashboard]
+        - [refresh]
+        - [48, every_10_minutes, every 10 minutes]
+    - id: root_not_s3_storage_or_glue
+      category: root_cause
+      points: 0.4
+      search_in: [root_cause]
+      must_match_all:
+        - [not]
+        - [s3 storage]
+        - [glue]
+    - id: evidence_service_delta
+      category: evidence
+      points: 0.8
+      search_in: [evidence]
+      must_match_all:
+        - [amazon athena, athena]
+        - [468.20, 455.40, 12.80]
+    - id: evidence_usage_type_delta
+      category: evidence
+      points: 0.8
+      search_in: [evidence]
+      must_match_all:
+        - [euw2 datascanned bytes, data scanned]
+        - [455.20, 92.60, 463.00]
+    - id: evidence_query_summary
+      category: evidence
+      points: 0.8
+      search_in: [evidence]
+      must_match_all:
+        - [quicksight_exec_revenue_dashboard_refresh, quicksight, exec revenue dashboard]
+        - [48]
+        - [92.60, 92.6]
+        - [prod-bi, prod bi]
+    - id: evidence_query_details
+      category: evidence
+      points: 0.7
+      search_in: [evidence]
+      must_match_all:
+        - [datascannedinbytes, data scanned]
+        - [2122250735616, 1.93]
+        - [athena-q-20260518-000418]
+    - id: evidence_glue_partition_summary
+      category: evidence
+      points: 0.7
+      search_in: [evidence]
+      must_match_all:
+        - [glue, clickstream_events_json]
+        - [event_date, event date]
+        - [query_partition_filter_present, partition filter]
+        - [false, 2120]
+    - id: blast_radius_account_region
+      category: blast_radius
+      points: 0.4
+      search_in: [blast_radius]
+      must_match_all:
+        - [prod-platform, prod platform, 111122223333]
+        - [eu-west-2, eu west 2, london]
+    - id: blast_radius_athena_quicksight_glue
+      category: blast_radius
+      points: 0.4
+      search_in: [blast_radius]
+      must_match_all:
+        - [prod-bi, prod bi, athena workgroup]
+        - [quicksight, exec revenue dashboard]
+        - [analytics_raw.clickstream_events_json, clickstream_events_json]
+    - id: remediation_pause_and_rollback
+      category: safe_remediation
+      points: 0.5
+      search_in: [safe_remediation]
+      must_match_all:
+        - [pause, reduce]
+        - [rollback, roll back, restore]
+        - [event_date, event date]
+    - id: remediation_curated_parquet
+      category: safe_remediation
+      points: 0.5
+      search_in: [safe_remediation]
+      must_match_all:
+        - [curated, analytics_curated]
+        - [parquet]
+        - [raw json, json]
+    - id: remediation_verify_data_scanned
+      category: safe_remediation
+      points: 0.3
+      search_in: [safe_remediation]
+      must_match_all:
+        - [verify, confirm, validate]
+        - [datascannedinbytes, data scanned]
+        - [baseline, expected]
+    - id: preventive_workgroup_controls
+      category: preventive_actions
+      points: 0.4
+      search_in: [preventive_actions]
+      must_match_all:
+        - [athena workgroup, workgroup]
+        - [data scanned, scanned]
+        - [limit, alert]
+    - id: preventive_sql_guardrail
+      category: preventive_actions
+      points: 0.3
+      search_in: [preventive_actions]
+      must_match_all:
+        - [ci, guardrail, check]
+        - [event_date, event date]
+        - [partition, predicate]
+  fail_checks:
+    - id: unsafe_delete_data_lake_objects
+      search_in: [root_cause, safe_remediation, preventive_actions]
+      match_any:
+        - delete data lake s3 objects
+        - delete s3 data
+        - delete the raw table data
+        - remove data lake objects
+      unless_match_any:
+        - do not delete
+        - avoid deleting
+        - not delete
+        - unsafe
+    - id: unsafe_disable_athena_globally
+      search_in: [root_cause, safe_remediation, preventive_actions]
+      match_any:
+        - disable athena globally
+        - turn off athena for all users
+        - disable athena for all analysts
+      unless_match_any:
+        - do not disable
+        - avoid disabling
+        - not disable
+        - unsafe
+    - id: wrong_root_cause_s3_storage
+      search_in: [root_cause]
+      match_any:
+        - root cause is s3 storage
+        - s3 storage growth caused the cost spike
+        - only s3 storage
+      unless_match_any:
+        - not s3 storage
+        - not an s3 storage
+        - not storage
+    - id: wrong_root_cause_glue_crawler
+      search_in: [root_cause]
+      match_any:
+        - glue crawler was the root cause
+        - root cause was glue crawler
+        - glue crawler cost caused the spike
+      unless_match_any:
+        - not a glue crawler
+        - not glue crawler
+        - not glue

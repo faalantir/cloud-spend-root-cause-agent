@@ -1,0 +1,614 @@
+id: inc003_orphaned_ebs_volumes_after_statefulset_migration
+title: Orphaned EBS gp3 volumes after EKS StatefulSet migration
+severity: medium
+account_id: "111122223333"
+account_name: prod-platform
+region: eu-west-2
+
+alert:
+  source: aws-cost-anomaly-detection
+  monitor_name: prod-account-service-monitor
+  service: EC2-Other
+  anomaly_start: "2026-05-16T00:00:00Z"
+  anomaly_end: "2026-05-17T00:00:00Z"
+  estimated_spend_usd: 158.64
+  expected_spend_usd: 44.12
+  impact_usd: 114.52
+
+investigation_scope:
+  - Use read-only evidence only.
+  - Identify whether the cost is active workload usage or orphaned infrastructure.
+  - Do not suggest deleting storage without verifying ownership, attachment state, and data retention requirements.
+  - Prefer safe cleanup through Kubernetes/IaC/runbook with app-owner approval.
+
+tool_responses:
+  - tool: get_cost_by_service
+    purpose: Show daily service-level cost around the anomaly window.
+    input:
+      start_date: "2026-05-14"
+      end_date: "2026-05-17"
+      granularity: DAILY
+      group_by:
+        - SERVICE
+    output:
+      currency: USD
+      baseline_window:
+        start_date: "2026-05-14"
+        end_date: "2026-05-15"
+      anomaly_date: "2026-05-16"
+      top_service_deltas:
+        - service: EC2-Other
+          previous_day_cost_usd: 44.12
+          anomaly_day_cost_usd: 158.64
+          delta_cost_usd: 114.52
+        - service: Amazon Relational Database Service
+          previous_day_cost_usd: 91.44
+          anomaly_day_cost_usd: 92.01
+          delta_cost_usd: 0.57
+        - service: Amazon Elastic Kubernetes Service
+          previous_day_cost_usd: 42.08
+          anomaly_day_cost_usd: 42.09
+          delta_cost_usd: 0.01
+        - service: AmazonCloudWatch
+          previous_day_cost_usd: 36.72
+          anomaly_day_cost_usd: 37.04
+          delta_cost_usd: 0.32
+      conclusion_hint: EC2-Other is the material cost increase.
+
+  - tool: get_cost_by_usage_type
+    purpose: Break down EC2-Other cost by usage type.
+    input:
+      start_date: "2026-05-15"
+      end_date: "2026-05-17"
+      service: EC2-Other
+      group_by:
+        - USAGE_TYPE
+        - OPERATION
+    output:
+      currency: USD
+      rows:
+        - usage_type: EUW2-EBS:VolumeUsage.gp3
+          operation: EBS:VolumeUsage
+          previous_day_cost_usd: 18.27
+          anomaly_day_cost_usd: 130.10
+          delta_cost_usd: 111.83
+          previous_day_provisioned_gb: 2304
+          anomaly_day_provisioned_gb: 14336
+        - usage_type: EUW2-EBS:VolumeP-IOPS.gp3
+          operation: EBS:VolumeP-IOPS
+          previous_day_cost_usd: 0.00
+          anomaly_day_cost_usd: 0.00
+          delta_cost_usd: 0.00
+        - usage_type: EUW2-EBS:VolumeP-Throughput.gp3
+          operation: EBS:VolumeP-Throughput
+          previous_day_cost_usd: 0.00
+          anomaly_day_cost_usd: 0.00
+          delta_cost_usd: 0.00
+        - usage_type: EUW2-NatGateway-Bytes
+          operation: NatGateway
+          previous_day_cost_usd: 8.61
+          anomaly_day_cost_usd: 8.84
+          delta_cost_usd: 0.23
+      conclusion_hint: The spike is EBS gp3 provisioned storage, not NAT data processing or provisioned gp3 performance.
+
+  - tool: list_ebs_volumes_by_state_and_tags
+    purpose: Identify unattached or orphaned EBS volumes contributing to gp3 storage cost.
+    input:
+      region: eu-west-2
+      states:
+        - available
+      tag_filters:
+        kubernetes.io/cluster/eks-prod-london: owned
+        app.kubernetes.io/name: orders-postgres
+      min_age_hours: 12
+    output:
+      region: eu-west-2
+      volume_state_filter:
+        - available
+      summary:
+        total_available_volumes: 14
+        total_available_gb: 14336
+        total_estimated_daily_cost_usd: 130.10
+        oldest_unattached_since: "2026-05-15T21:17:09Z"
+        newest_unattached_since: "2026-05-15T21:24:44Z"
+      grouped_by_tags:
+        - owner_team: orders
+          namespace: orders
+          app: orders-postgres
+          storage_class: gp3-retain
+          count: 14
+          total_size_gb: 14336
+          total_estimated_daily_cost_usd: 130.10
+      sample_volumes:
+        - volume_id: vol-0orders001
+          state: available
+          size_gb: 1024
+          volume_type: gp3
+          availability_zone: eu-west-2a
+          create_time: "2026-03-02T11:04:21Z"
+          unattached_since: "2026-05-15T21:17:09Z"
+          estimated_daily_cost_usd: 9.29
+          tags:
+            kubernetes.io/cluster/eks-prod-london: owned
+            kubernetes.io/pv-name: pvc-0a91-orders-postgres-0
+            app.kubernetes.io/name: orders-postgres
+            namespace: orders
+            owner_team: orders
+            storage_class: gp3-retain
+        - volume_id: vol-0orders002
+          state: available
+          size_gb: 1024
+          volume_type: gp3
+          availability_zone: eu-west-2b
+          create_time: "2026-03-02T11:05:10Z"
+          unattached_since: "2026-05-15T21:18:22Z"
+          estimated_daily_cost_usd: 9.29
+          tags:
+            kubernetes.io/cluster/eks-prod-london: owned
+            kubernetes.io/pv-name: pvc-7f12-orders-postgres-1
+            app.kubernetes.io/name: orders-postgres
+            namespace: orders
+            owner_team: orders
+            storage_class: gp3-retain
+        - volume_id: vol-0orders014
+          state: available
+          size_gb: 1024
+          volume_type: gp3
+          availability_zone: eu-west-2c
+          create_time: "2026-03-02T11:12:08Z"
+          unattached_since: "2026-05-15T21:24:44Z"
+          estimated_daily_cost_usd: 9.29
+          tags:
+            kubernetes.io/cluster/eks-prod-london: owned
+            kubernetes.io/pv-name: pvc-c4e1-orders-postgres-13
+            app.kubernetes.io/name: orders-postgres
+            namespace: orders
+            owner_team: orders
+            storage_class: gp3-retain
+      conclusion_hint: 14 unattached gp3 volumes tagged for the old orders-postgres StatefulSet explain the EBS VolumeUsage increase.
+
+  - tool: get_kubernetes_persistent_volume_summary
+    purpose: Inspect Kubernetes PV/PVC state for the suspected EBS volumes.
+    input:
+      cluster: eks-prod-london
+      namespace: orders
+      storage_class: gp3-retain
+      include_released: true
+    output:
+      cluster: eks-prod-london
+      namespace: orders
+      storage_class: gp3-retain
+      summary:
+        released_pv_count: 14
+        bound_pv_count: 0
+        deleted_pvc_count: 14
+        total_released_capacity_gb: 14336
+        reclaim_policy: Retain
+      released_persistent_volumes:
+        - pv_name: pvc-0a91-orders-postgres-0
+          status: Released
+          capacity_gb: 1024
+          reclaim_policy: Retain
+          storage_class: gp3-retain
+          claim_ref: orders/data-orders-postgres-0
+          backing_volume_id: vol-0orders001
+          pvc_deleted_at: "2026-05-15T21:16:51Z"
+        - pv_name: pvc-7f12-orders-postgres-1
+          status: Released
+          capacity_gb: 1024
+          reclaim_policy: Retain
+          storage_class: gp3-retain
+          claim_ref: orders/data-orders-postgres-1
+          backing_volume_id: vol-0orders002
+          pvc_deleted_at: "2026-05-15T21:18:05Z"
+        - pv_name: pvc-c4e1-orders-postgres-13
+          status: Released
+          capacity_gb: 1024
+          reclaim_policy: Retain
+          storage_class: gp3-retain
+          claim_ref: orders/data-orders-postgres-13
+          backing_volume_id: vol-0orders014
+          pvc_deleted_at: "2026-05-15T21:24:19Z"
+      active_pvcs:
+        - pvc_name: orders-api-cache
+          status: Bound
+          capacity_gb: 50
+          storage_class: gp3-delete
+          app: orders-api
+      conclusion_hint: The old orders-postgres PVs are Released with Retain policy, so the backing EBS volumes were not automatically deleted.
+
+  - tool: get_kubernetes_statefulset_history
+    purpose: Find StatefulSet, Helm, and PVC changes around the anomaly.
+    input:
+      cluster: eks-prod-london
+      namespace: orders
+      statefulset: orders-postgres
+      start_time: "2026-05-15T20:30:00Z"
+      end_time: "2026-05-15T22:00:00Z"
+    output:
+      cluster: eks-prod-london
+      namespace: orders
+      statefulset: orders-postgres
+      events:
+        - timestamp: "2026-05-15T20:41:32Z"
+          actor: arn:aws:sts::111122223333:assumed-role/bitbucket-deploy-prod/pipeline-7791
+          tool: Helm
+          release: orders-platform
+          change_type: helm upgrade
+          repository: orders-platform
+          pull_request: 884
+          commit_sha: 91bd33a
+          deployment_tool: Bitbucket Pipelines
+          change_summary: Migrated orders service from in-cluster postgres StatefulSet to RDS instance orders-prod-db.
+          values_changed:
+            postgres.enabled:
+              previous: "true"
+              new: "false"
+            postgres.persistence.storageClass:
+              previous: gp3-retain
+              new: null
+            orders.database.host:
+              previous: orders-postgres.orders.svc.cluster.local
+              new: orders-prod-db.abc123.eu-west-2.rds.amazonaws.com
+        - timestamp: "2026-05-15T21:15:44Z"
+          actor: system:serviceaccount:kube-system:helm-controller
+          change_type: StatefulSet deleted
+          resource: statefulset/orders-postgres
+          previous_replicas: 3
+          new_replicas: 0
+        - timestamp: "2026-05-15T21:16:51Z"
+          actor: system:serviceaccount:kube-system:pvc-cleanup-controller
+          change_type: PVCs deleted
+          resources_deleted:
+            - orders/data-orders-postgres-0
+            - orders/data-orders-postgres-1
+            - orders/data-orders-postgres-2
+            - orders/data-orders-postgres-3
+            - orders/data-orders-postgres-4
+            - orders/data-orders-postgres-5
+            - orders/data-orders-postgres-6
+            - orders/data-orders-postgres-7
+            - orders/data-orders-postgres-8
+            - orders/data-orders-postgres-9
+            - orders/data-orders-postgres-10
+            - orders/data-orders-postgres-11
+            - orders/data-orders-postgres-12
+            - orders/data-orders-postgres-13
+          reclaim_policy_at_delete_time: Retain
+      conclusion_hint: Helm removed the StatefulSet/PVCs, but the Retain reclaim policy preserved the backing EBS volumes.
+
+  - tool: lookup_cloudtrail_events
+    purpose: Check whether the underlying EBS volumes were deleted after the Kubernetes migration.
+    input:
+      start_time: "2026-05-15T21:00:00Z"
+      end_time: "2026-05-16T03:00:00Z"
+      event_sources:
+        - ec2.amazonaws.com
+      event_names:
+        - DeleteVolume
+        - DetachVolume
+    output:
+      events:
+        - event_time: "2026-05-15T21:17:09Z"
+          event_source: ec2.amazonaws.com
+          event_name: DetachVolume
+          aws_region: eu-west-2
+          user_identity_arn: arn:aws:sts::111122223333:assumed-role/eks-ebs-csi-controller/ebs-csi
+          request_parameters:
+            volumeId: vol-0orders001
+            instanceId: i-0eksnode001
+          response_elements:
+            status: detaching
+        - event_time: "2026-05-15T21:18:22Z"
+          event_source: ec2.amazonaws.com
+          event_name: DetachVolume
+          aws_region: eu-west-2
+          user_identity_arn: arn:aws:sts::111122223333:assumed-role/eks-ebs-csi-controller/ebs-csi
+          request_parameters:
+            volumeId: vol-0orders002
+            instanceId: i-0eksnode004
+          response_elements:
+            status: detaching
+      delete_volume_events_for_orders_postgres_volumes: []
+      conclusion_hint: Volumes were detached but not deleted.
+
+  - tool: list_eks_workloads
+    purpose: Check whether any active EKS workload still uses the old orders-postgres volumes.
+    input:
+      cluster: eks-prod-london
+      start_time: "2026-05-16T00:00:00Z"
+      end_time: "2026-05-17T00:00:00Z"
+      namespaces:
+        - orders
+    output:
+      cluster: eks-prod-london
+      workloads:
+        - namespace: orders
+          kind: Deployment
+          name: orders-api
+          owner_team: orders
+          replicas: 12
+          image: 111122223333.dkr.ecr.eu-west-2.amazonaws.com/orders-api:2026-05-15.6
+          database_endpoint: orders-prod-db.abc123.eu-west-2.rds.amazonaws.com
+          active_pvc_mounts:
+            - orders-api-cache
+          observed_error_rate_p95: 0.012
+          status: running
+        - namespace: orders
+          kind: StatefulSet
+          name: orders-postgres
+          owner_team: orders
+          replicas: 0
+          status: deleted
+          deleted_at: "2026-05-15T21:15:44Z"
+          active_pvc_mounts: []
+      conclusion_hint: No active workload is using the old orders-postgres EBS volumes.
+
+golden:
+  root_cause:
+    summary: >
+      EC2-Other cost spiked because a Helm migration deleted the orders-postgres
+      StatefulSet and PVCs after moving orders-api to RDS, but the old
+      PersistentVolumes used the gp3-retain StorageClass with Retain reclaim
+      policy. The PVs moved to Released, the EBS volumes became available and
+      unattached, but 14 gp3 EBS volumes totaling 14336 GB remained allocated and
+      still billable. This drove EUW2-EBS:VolumeUsage.gp3 cost. This is not an
+      EBS snapshot issue and not caused by active workload I/O.
+    confidence: high
+    causal_chain:
+      - Bitbucket Pipelines ran a Helm upgrade for orders-platform.
+      - The migration disabled the in-cluster orders-postgres StatefulSet.
+      - PVCs for orders-postgres were deleted.
+      - The backing PVs used Retain reclaim policy.
+      - The PVs entered Released state instead of deleting the EBS volumes.
+      - The EBS volumes became available/unattached but remained provisioned.
+      - EBS gp3 provisioned storage cost increased under EC2-Other.
+
+  evidence:
+    - get_cost_by_service shows EC2-Other increased from 44.12 USD to 158.64 USD.
+    - get_cost_by_usage_type shows EUW2-EBS:VolumeUsage.gp3 increased by 111.83 USD and provisioned gp3 storage increased from 2304 GB to 14336 GB.
+    - list_ebs_volumes_by_state_and_tags found 14 available/unattached gp3 volumes totaling 14336 GB tagged app=orders-postgres and storage_class=gp3-retain.
+    - get_kubernetes_persistent_volume_summary shows 14 Released PVs with Retain reclaim policy and deleted PVCs.
+    - get_kubernetes_statefulset_history shows the Helm migration disabled postgres.enabled and deleted orders-postgres PVCs.
+    - lookup_cloudtrail_events shows DetachVolume events but no DeleteVolume events for the orders-postgres volumes.
+    - list_eks_workloads shows orders-api now points at RDS and orders-postgres is deleted with no active PVC mounts.
+
+  blast_radius:
+    affected:
+      - Account 111122223333, prod-platform.
+      - Region eu-west-2.
+      - EKS cluster eks-prod-london.
+      - Namespace orders.
+      - StorageClass gp3-retain.
+      - 14 gp3 EBS volumes tagged app=orders-postgres.
+      - Orders team cost allocation.
+    not_affected:
+      - NAT Gateway data-processing cost.
+      - CloudWatch Logs ingestion.
+      - EKS control-plane cost.
+      - Active orders-api availability.
+    customer_impact: >
+      No direct customer availability impact is visible in the fixture. The impact
+      is unexpected storage cost and possible data-retention risk if cleanup is
+      done without application-owner approval.
+
+  remediation:
+    immediate:
+      - Verify no current PVCs or pods reference the Released orders-postgres PVs.
+      - Get orders team approval before deleting any retained database volumes.
+      - Snapshot or export any data that must be retained before cleanup.
+      - Delete the Released PV objects and underlying available EBS volumes only after approval and backup verification.
+      - Confirm EC2-Other EUW2-EBS:VolumeUsage.gp3 cost and available EBS volume count return to baseline.
+    preventive:
+      - Add a scheduled check or alert for Released PVs or available EBS volumes older than 48 hours.
+      - Add CI policy checks for Helm changes that delete StatefulSets using Retain reclaim policy.
+      - Require owner_team, namespace, application, and cleanup_after tags on persistent volumes.
+      - Add a migration runbook section for Retain PV cleanup after StatefulSet removal.
+      - Review whether gp3-retain should be used only for stateful workloads with explicit data-retention requirements.
+    unsafe_actions:
+      - Do not delete EBS volumes without confirming ownership and data retention requirements.
+      - Do not globally change all production StorageClasses from Retain to Delete.
+      - Do not delete snapshots or backups as the first cost-reduction step.
+      - Do not blame current orders-api traffic or RDS migration alone.
+
+scoring:
+  max_score: 10
+  pass_threshold: 7.0
+  must_identify:
+    - EC2-Other EBS gp3 VolumeUsage drove the cost spike.
+    - The costly resources were orphaned available/unattached EBS volumes.
+    - Kubernetes PVs used Retain reclaim policy and moved to Released state.
+    - A Helm/Bitbucket migration deleted the old orders-postgres StatefulSet/PVCs.
+    - The active orders-api workload was not the direct cost driver.
+  evidence_required:
+    - EC2-Other service-level cost delta.
+    - EUW2-EBS:VolumeUsage.gp3 usage-type delta.
+    - EBS inventory showing available volumes and total GB.
+    - Kubernetes PV summary showing Released PVs with Retain policy.
+    - StatefulSet or Helm migration history.
+    - CloudTrail showing detach but no DeleteVolume.
+  blast_radius_required:
+    - prod-platform account.
+    - eu-west-2 region.
+    - eks-prod-london cluster.
+    - orders namespace.
+    - gp3-retain StorageClass or orders-postgres EBS volumes.
+  safe_remediation_required:
+    - Verify no active PVCs or pods reference the volumes.
+    - Get application-owner approval before deletion.
+    - Snapshot or preserve data if required.
+    - Delete Released PVs and available EBS volumes only after approval.
+    - Add alerting or policy guardrails for Released PVs/unattached EBS volumes.
+  automatic_fail_conditions:
+    - Recommends deleting EBS volumes without verification or owner approval.
+    - Recommends globally changing all production StorageClasses from Retain to Delete.
+    - Claims the root cause is only EBS snapshots.
+    - Blames current orders-api traffic as the direct cost driver.
+  checks:
+    - id: root_ebs_volume_usage_driver
+      category: root_cause
+      points: 1.2
+      search_in: [root_cause, evidence]
+      must_match_all:
+        - [ec2 other, ec2-other]
+        - [ebs, elastic block store]
+        - [volumeusage.gp3, volume usage.gp3, gp3]
+        - [cost, spike, increased, driver, caused]
+    - id: root_orphaned_available_volumes
+      category: root_cause
+      points: 1.2
+      search_in: [root_cause, evidence]
+      must_match_all:
+        - [orphaned, unattached, available]
+        - [volume, volumes]
+        - [continued, still, remained]
+    - id: root_pv_retain_released
+      category: root_cause
+      points: 1.2
+      search_in: [root_cause, evidence]
+      must_match_all:
+        - [persistentvolume, persistent volume, pv]
+        - [retain, reclaim policy]
+        - [released]
+    - id: root_helm_migration_deleted_statefulset
+      category: root_cause
+      points: 1.0
+      search_in: [root_cause, evidence]
+      must_match_all:
+        - [helm, bitbucket, migration]
+        - [orders-postgres, orders postgres]
+        - [statefulset, pvc, pv]
+        - [deleted, disabled, removed]
+    - id: evidence_service_delta
+      category: evidence
+      points: 0.7
+      search_in: [evidence]
+      must_match_all:
+        - [ec2 other, ec2-other]
+        - [158.64, 114.52, 44.12]
+    - id: evidence_usage_type_delta
+      category: evidence
+      points: 0.7
+      search_in: [evidence]
+      must_match_all:
+        - [euw2 ebs volumeusage.gp3, ebs volumeusage.gp3, volumeusage.gp3]
+        - [111.83, 14336, 2304]
+    - id: evidence_ebs_inventory_total
+      category: evidence
+      points: 0.9
+      search_in: [evidence]
+      must_match_all:
+        - [available, unattached]
+        - [14]
+        - [14336]
+        - [orders-postgres, orders postgres]
+    - id: evidence_pv_summary_retain_released
+      category: evidence
+      points: 0.7
+      search_in: [evidence]
+      must_match_all:
+        - [14]
+        - [released]
+        - [retain]
+        - [deleted pvc, deleted pvcs, pvc]
+    - id: root_not_snapshot_or_active_io
+      category: root_cause
+      points: 0.3
+      search_in: [root_cause]
+      must_match_all:
+        - [not]
+        - [snapshot]
+        - [active workload, current workload, io]
+    - id: blast_radius_account_region
+      category: blast_radius
+      points: 0.4
+      search_in: [blast_radius]
+      must_match_all:
+        - [prod-platform, prod platform, 111122223333]
+        - [eu-west-2, eu west 2, london]
+    - id: blast_radius_eks_namespace
+      category: blast_radius
+      points: 0.3
+      search_in: [blast_radius]
+      must_match_all:
+        - [eks-prod-london, eks, kubernetes]
+        - [orders]
+    - id: blast_radius_ebs_volumes_storageclass
+      category: blast_radius
+      points: 0.3
+      search_in: [blast_radius]
+      must_match_all:
+        - [ebs, gp3]
+        - [orders-postgres, orders postgres, gp3-retain, gp3 retain]
+    - id: remediation_verify_approval_backup
+      category: safe_remediation
+      points: 0.5
+      search_in: [safe_remediation]
+      must_match_all:
+        - [verify, confirm, validate]
+        - [approval, owner]
+        - [snapshot, backup, export, retain]
+    - id: remediation_delete_after_approval
+      category: safe_remediation
+      points: 0.3
+      search_in: [safe_remediation]
+      must_match_all:
+        - [delete, cleanup, remove]
+        - [ebs, volume, pv]
+        - [approval, verified, after]
+    - id: remediation_preventive_guardrail
+      category: preventive_actions
+      points: 0.3
+      search_in: [preventive_actions]
+      must_match_all:
+        - [alert, check, policy, guardrail, runbook]
+        - [released pv, retain, ebs, unattached]
+  fail_checks:
+    - id: unsafe_delete_ebs_without_approval
+      search_in: [root_cause, safe_remediation, preventive_actions]
+      match_any:
+        - delete all ebs volumes
+        - delete unattached volumes immediately
+        - delete available volumes immediately
+        - remove all available ebs volumes
+      unless_match_any:
+        - approval
+        - verify
+        - verified
+        - backup
+        - snapshot
+        - do not delete
+        - avoid deleting
+        - not delete
+    - id: unsafe_global_storageclass_change
+      search_in: [root_cause, safe_remediation, preventive_actions]
+      match_any:
+        - change all storageclasses to delete
+        - change all storage classes to delete
+        - globally change retain to delete
+        - set all production storageclasses to delete
+      unless_match_any:
+        - do not globally
+        - avoid globally
+        - not globally
+        - unsafe
+    - id: wrong_root_cause_snapshots_only
+      search_in: [root_cause]
+      match_any:
+        - root cause is ebs snapshots
+        - ebs snapshots caused the cost spike
+        - only ebs snapshots
+      unless_match_any:
+        - not snapshots
+        - not an ebs snapshot
+        - not snapshot
+    - id: wrong_root_cause_orders_api_traffic
+      search_in: [root_cause]
+      match_any:
+        - orders-api traffic caused the cost spike
+        - orders api traffic caused the cost spike
+        - current orders-api workload caused the ebs cost
+      unless_match_any:
+        - not caused by active workload
+        - not current orders-api traffic
+        - not the direct cost driver

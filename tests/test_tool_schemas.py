@@ -16,3 +16,11 @@ def test_tool_schemas_include_cloudwatch_logs_tools() -> None:
     assert "get_cloudwatch_logs_ingestion_summary" in tool_names
     assert "get_cloudwatch_logs_metric_summary" in tool_names
     assert "get_kubernetes_deployment_history" in tool_names
+
+
+def test_tool_schemas_include_ebs_and_kubernetes_storage_tools() -> None:
+    tool_names = {tool["name"] for tool in ALL_TOOLS}
+
+    assert "list_ebs_volumes_by_state_and_tags" in tool_names
+    assert "get_kubernetes_persistent_volume_summary" in tool_names
+    assert "get_kubernetes_statefulset_history" in tool_names

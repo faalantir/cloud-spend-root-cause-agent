@@ -181,6 +181,69 @@ INVESTIGATION_TOOLS.extend(
 )
 
 
+INVESTIGATION_TOOLS.extend(
+    [
+        {
+            "name": "list_ebs_volumes_by_state_and_tags",
+            "description": (
+                "List EBS volumes by attachment state, age, size, volume type, and tags. "
+                "Use this when EC2-Other/EBS storage cost increases or when unattached/orphaned "
+                "volumes may explain spend."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "region": {"type": "string"},
+                    "states": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "EBS states such as available or in-use.",
+                    },
+                    "tag_filters": {
+                        "type": "object",
+                        "description": "Optional tag filters such as namespace, app, owner, or kubernetes PV tags.",
+                    },
+                    "min_age_hours": {"type": "number"},
+                },
+            },
+        },
+        {
+            "name": "get_kubernetes_persistent_volume_summary",
+            "description": (
+                "Return Kubernetes PersistentVolume and PersistentVolumeClaim state, reclaim policy, "
+                "storage class, bound/released status, and backing EBS volume references."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "cluster": {"type": "string"},
+                    "namespace": {"type": "string"},
+                    "storage_class": {"type": "string"},
+                    "include_released": {"type": "boolean"},
+                },
+            },
+        },
+        {
+            "name": "get_kubernetes_statefulset_history",
+            "description": (
+                "Return StatefulSet, Helm release, PVC, and storage-related changes around the "
+                "anomaly window. Use this to connect orphaned storage cost to workload migrations."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "cluster": {"type": "string"},
+                    "namespace": {"type": "string"},
+                    "statefulset": {"type": "string"},
+                    "start_time": {"type": "string"},
+                    "end_time": {"type": "string"},
+                },
+            },
+        },
+    ]
+)
+
+
 FINAL_REPORT_TOOL: dict[str, Any] = {
     "name": FINAL_REPORT_TOOL_NAME,
     "description": (

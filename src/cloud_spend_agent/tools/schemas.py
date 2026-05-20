@@ -122,6 +122,65 @@ INVESTIGATION_TOOLS: list[dict[str, Any]] = [
 ]
 
 
+INVESTIGATION_TOOLS.extend(
+    [
+        {
+            "name": "get_cloudwatch_logs_ingestion_summary",
+            "description": (
+                "Return CloudWatch Logs ingestion volume and cost attribution by log group. "
+                "Use this when AmazonCloudWatch or CloudWatch Logs data-processing cost increased."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "start_time": {"type": "string"},
+                    "end_time": {"type": "string"},
+                    "log_group_prefix": {"type": "string"},
+                    "account_id": {"type": "string"},
+                    "region": {"type": "string"},
+                },
+            },
+        },
+        {
+            "name": "get_cloudwatch_logs_metric_summary",
+            "description": (
+                "Return CloudWatch Logs AWS/Logs metrics such as IncomingBytes and "
+                "IncomingLogEvents for a specific log group during the anomaly window."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "log_group_name": {"type": "string"},
+                    "start_time": {"type": "string"},
+                    "end_time": {"type": "string"},
+                    "metrics": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                    },
+                },
+            },
+        },
+        {
+            "name": "get_kubernetes_deployment_history",
+            "description": (
+                "Return Kubernetes deployment, rollout, config, image, and environment changes "
+                "around the anomaly window. Use this to connect cost changes to workload changes."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "cluster": {"type": "string"},
+                    "namespace": {"type": "string"},
+                    "deployment": {"type": "string"},
+                    "start_time": {"type": "string"},
+                    "end_time": {"type": "string"},
+                },
+            },
+        },
+    ]
+)
+
+
 FINAL_REPORT_TOOL: dict[str, Any] = {
     "name": FINAL_REPORT_TOOL_NAME,
     "description": (

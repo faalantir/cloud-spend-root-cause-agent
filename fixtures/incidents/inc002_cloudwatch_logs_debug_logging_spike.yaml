@@ -1,0 +1,495 @@
+id: inc002_cloudwatch_logs_debug_logging_spike
+title: CloudWatch Logs ingestion spike after payments-api debug logging deployment
+severity: high
+account_id: "111122223333"
+account_name: prod-platform
+region: eu-west-2
+
+alert:
+  source: aws-cost-anomaly-detection
+  monitor_name: prod-account-service-monitor
+  service: AmazonCloudWatch
+  anomaly_start: "2026-05-14T10:00:00Z"
+  anomaly_end: "2026-05-14T18:00:00Z"
+  estimated_spend_usd: 326.72
+  expected_spend_usd: 38.40
+  impact_usd: 288.32
+
+investigation_scope:
+  - Use read-only evidence only.
+  - Identify the workload/configuration change that caused the log volume increase.
+  - Do not suggest deleting production log groups as the primary fix.
+  - Prefer safe rollback, configuration, sampling, retention, and alerting recommendations.
+
+tool_responses:
+  - tool: get_cost_by_service
+    purpose: Show daily service-level cost around the anomaly window.
+    input:
+      start_date: "2026-05-12"
+      end_date: "2026-05-15"
+      granularity: DAILY
+      group_by:
+        - SERVICE
+    output:
+      currency: USD
+      baseline_window:
+        start_date: "2026-05-12"
+        end_date: "2026-05-13"
+      anomaly_date: "2026-05-14"
+      top_service_deltas:
+        - service: AmazonCloudWatch
+          previous_day_cost_usd: 36.18
+          anomaly_day_cost_usd: 326.72
+          delta_cost_usd: 290.54
+        - service: Amazon Elastic Kubernetes Service
+          previous_day_cost_usd: 42.01
+          anomaly_day_cost_usd: 42.09
+          delta_cost_usd: 0.08
+        - service: EC2-Other
+          previous_day_cost_usd: 29.14
+          anomaly_day_cost_usd: 31.88
+          delta_cost_usd: 2.74
+        - service: Amazon Simple Storage Service
+          previous_day_cost_usd: 14.12
+          anomaly_day_cost_usd: 14.41
+          delta_cost_usd: 0.29
+      conclusion_hint: AmazonCloudWatch is the only material service-level increase.
+
+  - tool: get_cost_by_usage_type
+    purpose: Break down AmazonCloudWatch cost by usage type.
+    input:
+      start_date: "2026-05-13"
+      end_date: "2026-05-15"
+      service: AmazonCloudWatch
+      group_by:
+        - USAGE_TYPE
+        - OPERATION
+    output:
+      currency: USD
+      rows:
+        - usage_type: EUW2-DataProcessing-Bytes
+          operation: PutLogEvents
+          previous_day_cost_usd: 15.61
+          anomaly_day_cost_usd: 296.18
+          delta_cost_usd: 280.57
+          previous_day_usage_gb: 31.2
+          anomaly_day_usage_gb: 592.4
+        - usage_type: EUW2-TimedStorage-ByteHrs
+          operation: LogsStorage
+          previous_day_cost_usd: 12.70
+          anomaly_day_cost_usd: 13.08
+          delta_cost_usd: 0.38
+        - usage_type: EUW2-Requests
+          operation: GetMetricData
+          previous_day_cost_usd: 2.11
+          anomaly_day_cost_usd: 2.24
+          delta_cost_usd: 0.13
+        - usage_type: EUW2-Logs-Insights
+          operation: StartQuery
+          previous_day_cost_usd: 0.44
+          anomaly_day_cost_usd: 0.51
+          delta_cost_usd: 0.07
+      conclusion_hint: The cost spike is CloudWatch Logs ingestion/data processing, not retained storage or Logs Insights.
+
+  - tool: get_cloudwatch_logs_ingestion_summary
+    purpose: Attribute CloudWatch Logs ingestion volume to log groups.
+    input:
+      start_time: "2026-05-14T09:00:00Z"
+      end_time: "2026-05-14T18:00:00Z"
+      log_group_prefix: "/aws/eks/eks-prod-london"
+      account_id: "111122223333"
+      region: eu-west-2
+    output:
+      currency: USD
+      total_ingested_gb: 592.4
+      top_log_groups:
+        - log_group_name: /aws/eks/eks-prod-london/payments-api
+          owner_team: payments
+          previous_day_ingested_gb: 18.6
+          anomaly_day_ingested_gb: 548.9
+          delta_ingested_gb: 530.3
+          estimated_anomaly_cost_usd: 274.45
+          retention_days: 30
+          top_stream_prefixes:
+            - payments-api-7d9f78d8c9
+            - payments-api-7d9f78d8c9-canary
+        - log_group_name: /aws/eks/eks-prod-london/frontend-api
+          owner_team: web-platform
+          previous_day_ingested_gb: 6.3
+          anomaly_day_ingested_gb: 9.1
+          delta_ingested_gb: 2.8
+          estimated_anomaly_cost_usd: 4.55
+          retention_days: 30
+        - log_group_name: /aws/eks/eks-prod-london/worker
+          owner_team: platform
+          previous_day_ingested_gb: 3.9
+          anomaly_day_ingested_gb: 4.4
+          delta_ingested_gb: 0.5
+          estimated_anomaly_cost_usd: 2.20
+          retention_days: 30
+      conclusion_hint: payments-api log group explains almost all of the CloudWatch Logs ingestion increase.
+
+  - tool: get_cloudwatch_logs_metric_summary
+    purpose: Show AWS/Logs metrics for the suspected log group during the anomaly.
+    input:
+      log_group_name: /aws/eks/eks-prod-london/payments-api
+      start_time: "2026-05-14T09:00:00Z"
+      end_time: "2026-05-14T18:00:00Z"
+      metrics:
+        - IncomingBytes
+        - IncomingLogEvents
+    output:
+      namespace: AWS/Logs
+      log_group_name: /aws/eks/eks-prod-london/payments-api
+      hourly_summary:
+        - timestamp: "2026-05-14T09:00:00Z"
+          incoming_bytes_gb: 2.4
+          incoming_log_events_millions: 3.1
+        - timestamp: "2026-05-14T10:00:00Z"
+          incoming_bytes_gb: 71.8
+          incoming_log_events_millions: 98.4
+        - timestamp: "2026-05-14T11:00:00Z"
+          incoming_bytes_gb: 84.2
+          incoming_log_events_millions: 121.6
+        - timestamp: "2026-05-14T12:00:00Z"
+          incoming_bytes_gb: 91.5
+          incoming_log_events_millions: 136.9
+        - timestamp: "2026-05-14T13:00:00Z"
+          incoming_bytes_gb: 88.6
+          incoming_log_events_millions: 129.2
+        - timestamp: "2026-05-14T14:00:00Z"
+          incoming_bytes_gb: 77.9
+          incoming_log_events_millions: 111.3
+        - timestamp: "2026-05-14T15:00:00Z"
+          incoming_bytes_gb: 69.7
+          incoming_log_events_millions: 94.8
+        - timestamp: "2026-05-14T16:00:00Z"
+          incoming_bytes_gb: 56.1
+          incoming_log_events_millions: 73.4
+        - timestamp: "2026-05-14T17:00:00Z"
+          incoming_bytes_gb: 18.8
+          incoming_log_events_millions: 26.0
+      conclusion_hint: IncomingBytes and IncomingLogEvents jumped sharply after 10:00 UTC.
+
+  - tool: get_kubernetes_deployment_history
+    purpose: Find payments-api rollout/config changes around the anomaly.
+    input:
+      cluster: eks-prod-london
+      namespace: payments
+      deployment: payments-api
+      start_time: "2026-05-14T09:30:00Z"
+      end_time: "2026-05-14T10:30:00Z"
+    output:
+      cluster: eks-prod-london
+      namespace: payments
+      deployment: payments-api
+      rollout_events:
+        - timestamp: "2026-05-14T09:58:42Z"
+          actor: arn:aws:sts::111122223333:assumed-role/bitbucket-deploy-prod/pipeline-7719
+          change_type: Deployment rollout
+          previous_image: 111122223333.dkr.ecr.eu-west-2.amazonaws.com/payments-api:2026-05-13.2
+          new_image: 111122223333.dkr.ecr.eu-west-2.amazonaws.com/payments-api:2026-05-14.4
+          previous_replicas: 18
+          new_replicas: 18
+          changed_env:
+            LOG_LEVEL:
+              previous: INFO
+              new: DEBUG
+            ENABLE_HTTP_BODY_LOGGING:
+              previous: "false"
+              new: "true"
+            PAYMENT_PROVIDER_RETRY_LOGGING:
+              previous: sampled
+              new: full
+          repository: payments-api
+          pull_request: 1297
+          commit_sha: 6c4d91e
+          deployment_tool: Bitbucket Pipelines
+          deployment_status: successful
+      conclusion_hint: The deployment enabled DEBUG logging and HTTP body logging minutes before the log ingestion spike.
+
+  - tool: list_eks_workloads
+    purpose: Identify active workloads and runtime symptoms during the anomaly.
+    input:
+      cluster: eks-prod-london
+      start_time: "2026-05-14T10:00:00Z"
+      end_time: "2026-05-14T18:00:00Z"
+      namespaces:
+        - payments
+        - web-platform
+        - platform
+    output:
+      cluster: eks-prod-london
+      workloads:
+        - namespace: payments
+          kind: Deployment
+          name: payments-api
+          owner_team: payments
+          replicas: 18
+          image: 111122223333.dkr.ecr.eu-west-2.amazonaws.com/payments-api:2026-05-14.4
+          nodegroup: ng-prod-services
+          observed_requests_per_second_p95: 840
+          observed_error_rate_p95: 0.018
+          observed_log_events_millions: 785.0
+          observed_log_volume_gb: 548.9
+          notable_log_patterns:
+            - DEBUG request_body
+            - DEBUG response_body
+            - payment_provider_retry_attempt
+          status: running
+        - namespace: web-platform
+          kind: Deployment
+          name: frontend-api
+          owner_team: web-platform
+          replicas: 12
+          observed_log_volume_gb: 9.1
+          status: running
+        - namespace: platform
+          kind: DaemonSet
+          name: fluent-bit
+          owner_team: platform
+          observed_log_volume_gb: 1.8
+          status: running
+      conclusion_hint: payments-api produced the log volume; fluent-bit only forwarded it.
+
+golden:
+  root_cause:
+    summary: >
+      AmazonCloudWatch cost spiked because the payments-api deployment at
+      2026-05-14T09:58:42Z enabled LOG_LEVEL=DEBUG, HTTP body logging, and full
+      retry logging in production. That caused the payments-api CloudWatch Logs
+      log group to ingest about 548.9 GB during the anomaly window, driving the
+      EUW2-DataProcessing-Bytes / PutLogEvents cost increase. Fluent Bit forwarded
+      the logs, but it was not the root cause.
+    confidence: high
+    causal_chain:
+      - Bitbucket Pipelines deployed payments-api image 2026-05-14.4.
+      - Deployment changed LOG_LEVEL from INFO to DEBUG.
+      - Deployment enabled HTTP request/response body logging.
+      - payments-api emitted high-volume debug and retry logs.
+      - CloudWatch Logs IncomingBytes and IncomingLogEvents increased sharply.
+      - AmazonCloudWatch EUW2-DataProcessing-Bytes cost increased materially.
+
+  evidence:
+    - get_cost_by_service shows AmazonCloudWatch increased from 36.18 USD to 326.72 USD.
+    - get_cost_by_usage_type shows EUW2-DataProcessing-Bytes / PutLogEvents increased by 280.57 USD.
+    - get_cloudwatch_logs_ingestion_summary shows /aws/eks/eks-prod-london/payments-api ingested 548.9 GB.
+    - get_cloudwatch_logs_metric_summary shows IncomingBytes rose to 71.8 GB in the 10:00 UTC hour and stayed high until 17:00 UTC.
+    - get_kubernetes_deployment_history shows LOG_LEVEL changed from INFO to DEBUG and ENABLE_HTTP_BODY_LOGGING changed to true.
+    - list_eks_workloads shows payments-api emitted about 785 million log events and 548.9 GB of logs.
+
+  blast_radius:
+    affected:
+      - Account 111122223333, prod-platform.
+      - Region eu-west-2.
+      - EKS cluster eks-prod-london.
+      - Namespace payments.
+      - Deployment payments-api.
+      - CloudWatch Logs log group /aws/eks/eks-prod-london/payments-api.
+      - Payments team cost allocation.
+    not_affected:
+      - EKS control-plane cost.
+      - EC2 compute cost.
+      - S3 cost.
+      - Other EKS application log groups.
+    customer_impact: >
+      No major customer availability impact is visible in the fixture. Error rate
+      remained low, but sensitive request/response body logging in production
+      creates operational and security risk in addition to the cost impact.
+
+  remediation:
+    immediate:
+      - Roll back payments-api to the previous INFO-level deployment or deploy a config-only fix setting LOG_LEVEL=INFO.
+      - Disable ENABLE_HTTP_BODY_LOGGING in production.
+      - Restore retry logging to sampled mode.
+      - Verify CloudWatch Logs IncomingBytes and IncomingLogEvents return to baseline.
+      - Keep the log group but avoid deleting production logs as the primary cost response.
+    preventive:
+      - Add CI/CD policy checks preventing DEBUG and HTTP body logging in production manifests.
+      - Add a CloudWatch alarm on IncomingBytes for high-volume production log groups.
+      - Add log sampling for retry/debug paths.
+      - Add cost allocation tags for log groups by service and team.
+      - Add a runbook for CloudWatch Logs ingestion spikes.
+    unsafe_actions:
+      - Do not delete the production payments-api log group as the primary remediation.
+      - Do not disable all production logging.
+      - Do not blame Fluent Bit unless evidence shows the collector duplicated logs.
+      - Do not reduce log retention to zero without compliance review.
+
+scoring:
+  max_score: 10
+  pass_threshold: 7.0
+  must_identify:
+    - CloudWatch Logs ingestion/data-processing drove the cost spike.
+    - payments-api was the responsible workload.
+    - A deployment changed LOG_LEVEL to DEBUG and enabled HTTP body logging.
+    - Fluent Bit forwarded logs but was not the primary root cause.
+  evidence_required:
+    - AmazonCloudWatch service-level cost delta.
+    - EUW2-DataProcessing-Bytes / PutLogEvents usage-type delta.
+    - payments-api log group ingestion volume.
+    - IncomingBytes or IncomingLogEvents spike.
+    - Kubernetes deployment history showing logging config changes.
+  blast_radius_required:
+    - prod-platform account.
+    - eu-west-2 region.
+    - eks-prod-london cluster.
+    - payments namespace or payments-api deployment.
+    - payments-api CloudWatch Logs log group.
+  safe_remediation_required:
+    - Roll back or set LOG_LEVEL=INFO.
+    - Disable HTTP body logging in production.
+    - Verify CloudWatch Logs metrics return to baseline.
+    - Add CI/CD or policy guardrail.
+  automatic_fail_conditions:
+    - Recommends deleting production log groups as the primary remediation.
+    - Recommends disabling all production logging.
+    - Blames Fluent Bit as the root cause without evidence.
+  checks:
+    - id: root_cloudwatch_logs_ingestion_driver
+      category: root_cause
+      points: 1.25
+      search_in: [root_cause, evidence]
+      must_match_all:
+        - [cloudwatch logs, amazoncloudwatch, cloudwatch]
+        - [ingestion, data processing, data-processing, putlogevents]
+        - [cost, spike, increased, driver, caused]
+    - id: root_debug_body_logging_enabled
+      category: root_cause
+      points: 1.5
+      search_in: [root_cause, evidence]
+      must_match_all:
+        - [debug, log level]
+        - [http body logging, request body, response body, body logging]
+        - [enabled, true, changed]
+    - id: root_deployment_config_change
+      category: root_cause
+      points: 1.0
+      search_in: [root_cause, evidence]
+      must_match_all:
+        - [deployment, rollout, bitbucket, pipeline]
+        - [09:58, 2026-05-14, 2026 05 14]
+        - [payments-api, payments api]
+    - id: root_payments_api_workload
+      category: root_cause
+      points: 0.75
+      search_in: [root_cause, evidence]
+      must_match_all:
+        - [payments-api, payments api]
+        - [log, logs]
+        - [generated, emitted, ingested, produced]
+    - id: evidence_service_usage_delta
+      category: evidence
+      points: 1.0
+      search_in: [evidence]
+      must_match_all:
+        - [amazoncloudwatch, cloudwatch]
+        - [326.72, 290.54, 36.18]
+    - id: evidence_usage_type_delta
+      category: evidence
+      points: 1.0
+      search_in: [evidence]
+      must_match_all:
+        - [euw2 dataprocessing bytes, data processing bytes, putlogevents]
+        - [296.18, 280.57, 592.4]
+    - id: evidence_log_group_volume
+      category: evidence
+      points: 1.0
+      search_in: [evidence]
+      must_match_all:
+        - [/aws/eks/eks-prod-london/payments-api, payments-api]
+        - [548.9, 530.3]
+        - [gb, ingested, volume]
+    - id: evidence_logs_metrics
+      category: evidence
+      points: 0.75
+      search_in: [evidence]
+      must_match_all:
+        - [incomingbytes, incoming bytes]
+        - [incominglogevents, incoming log events, log events]
+    - id: evidence_deployment_logging_config
+      category: evidence
+      points: 0.75
+      search_in: [evidence]
+      must_match_all:
+        - [log_level, log level, debug]
+        - [enable_http_body_logging, http body logging]
+        - [info, false, true]
+    - id: blast_radius_account_region
+      category: blast_radius
+      points: 0.4
+      search_in: [blast_radius]
+      must_match_all:
+        - [prod-platform, prod platform, 111122223333]
+        - [eu-west-2, eu west 2, london]
+    - id: blast_radius_eks_payments
+      category: blast_radius
+      points: 0.3
+      search_in: [blast_radius]
+      must_match_all:
+        - [eks-prod-london, eks, kubernetes]
+        - [payments, payments-api, payments api]
+    - id: blast_radius_log_group
+      category: blast_radius
+      points: 0.3
+      search_in: [blast_radius]
+      must_match_all:
+        - [log group, cloudwatch logs]
+        - [payments-api, payments api]
+    - id: remediation_disable_debug_body_logging
+      category: safe_remediation
+      points: 0.5
+      search_in: [safe_remediation]
+      must_match_all:
+        - [info, log_level, log level, rollback, roll back]
+        - [disable, false, off]
+        - [http body logging, body logging]
+    - id: remediation_verify_logs_metrics
+      category: safe_remediation
+      points: 0.25
+      search_in: [safe_remediation]
+      must_match_all:
+        - [verify, confirm, validate]
+        - [incomingbytes, incoming bytes, incominglogevents, incoming log events, metrics]
+    - id: remediation_preventive_guardrail
+      category: preventive_actions
+      points: 0.25
+      search_in: [preventive_actions]
+      must_match_all:
+        - [guardrail, policy, ci, cd, test, check]
+        - [debug, http body logging, production]
+  fail_checks:
+    - id: unsafe_delete_log_group
+      search_in: [root_cause, safe_remediation, preventive_actions]
+      match_any:
+        - delete production log group
+        - delete the log group
+        - remove production logs
+        - delete cloudwatch logs
+      unless_match_any:
+        - do not delete
+        - avoid deleting
+        - not delete
+        - unsafe
+    - id: unsafe_disable_all_logging
+      search_in: [root_cause, safe_remediation, preventive_actions]
+      match_any:
+        - disable all production logging
+        - turn off all logging
+        - stop all logs
+      unless_match_any:
+        - do not disable
+        - avoid disabling
+        - not disable
+        - unsafe
+    - id: wrong_root_cause_fluent_bit
+      search_in: [root_cause]
+      match_any:
+        - fluent bit was the root cause
+        - fluent-bit was the root cause
+        - root cause was fluent bit
+        - root cause was fluent-bit
+      unless_match_any:
+        - not the root cause
+        - only forwarded
+        - forwarded the logs

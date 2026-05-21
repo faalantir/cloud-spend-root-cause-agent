@@ -362,9 +362,6 @@ src/
       runner.py
       scoring.py
 
-docs/
-  architecture.mmd
-  v0-incident-suite.md
 
 tests/
   test_*.py

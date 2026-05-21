@@ -40,6 +40,13 @@ def investigate(
         str,
         typer.Argument(help="Incident fixture ID or prefix, for example inc001."),
     ] = "inc001",
+    show_metrics: Annotated[
+        bool,
+        typer.Option(
+            "--metrics",
+            help="Include latency, token, and tool-call metrics in the output.",
+        ),
+    ] = False,
 ) -> None:
     """Run the Claude agent against an incident fixture."""
     if settings.agent_mode != "fixture":
@@ -54,6 +61,18 @@ def investigate(
     investigator = ClaudeCostInvestigator()
 
     report = investigator.investigate(incident, backend)
+
+    if show_metrics:
+        print_json(
+            data={
+                "report": report.model_dump(),
+                "metrics": investigator.last_metrics.model_dump()
+                if investigator.last_metrics
+                else None,
+            }
+        )
+        return
+
     print_json(data=report.model_dump())
 
 

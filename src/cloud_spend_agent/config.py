@@ -20,5 +20,12 @@ class Settings(BaseSettings):
 
     max_tool_calls: int = 12
 
+    # Optional. Leave unset unless you want local cost estimates.
+    # Prices change over time, so keep these configurable instead of hard-coding.
+    anthropic_input_usd_per_1m_tokens: float | None = None
+    anthropic_output_usd_per_1m_tokens: float | None = None
+    anthropic_cache_creation_usd_per_1m_tokens: float | None = None
+    anthropic_cache_read_usd_per_1m_tokens: float | None = None
+
 
 settings = Settings()

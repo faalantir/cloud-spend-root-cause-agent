@@ -1,10 +1,13 @@
+from pathlib import Path
 from typing import Annotated
 
 import typer
 from rich import print_json
+from rich.console import Console
 
 from cloud_spend_agent.agent.claude_agent import ClaudeCostInvestigator
 from cloud_spend_agent.config import settings
+from cloud_spend_agent.evals.output import render_eval_summary, write_eval_results_json
 from cloud_spend_agent.evals.runner import run_evals
 from cloud_spend_agent.fixtures import load_incident
 from cloud_spend_agent.tools.fixture_backend import FixtureToolBackend
@@ -71,6 +74,21 @@ def eval_run(
             help="Score the fixture golden answer instead of calling Claude.",
         ),
     ] = False,
+    json_output: Annotated[
+        bool,
+        typer.Option(
+            "--json",
+            help="Print full JSON eval results instead of the summary table.",
+        ),
+    ] = False,
+    output: Annotated[
+        Path | None,
+        typer.Option(
+            "--output",
+            "-o",
+            help="Optional path to write full JSON eval results.",
+        ),
+    ] = None,
 ) -> None:
     """Run deterministic evals against one or more incidents."""
     if settings.agent_mode != "fixture":
@@ -86,7 +104,16 @@ def eval_run(
         use_golden=use_golden,
     )
 
-    print_json(data=[result.model_dump() for result in results])
+    if output:
+        write_eval_results_json(results, output)
+
+    if json_output:
+        print_json(data=[result.model_dump() for result in results])
+    else:
+        render_eval_summary(results, console=Console())
+
+        if output:
+            typer.echo(f"\nWrote full eval JSON to {output}")
 
     if any(not result.passed for result in results):
         raise typer.Exit(1)
